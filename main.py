@@ -2563,6 +2563,7 @@ def _parse_erli_order(o: dict, seller_name: str = "erli") -> dict:
             "full_name": full_name,
             "qty": int(li.get("quantity", 1) or 1),
             "price": str(_erli_money(li.get("unitPrice"))),
+            "gross": True,  # Erli отдаёт цену брутто
             "sku": sku,
         })
 
@@ -4589,7 +4590,7 @@ async def export_orders(
         src_lower = (r["source"] or "").lower()
         # Allegro, manual, and WooCommerce (dobraszklarnia) prices are already brutto
         # PrestaShop (oteko, cieplarnia) prices are netto
-        is_brutto_source = src_lower in ("allegro", "manual", "dobraszklarnia") \
+        is_brutto_source = src_lower in ("allegro", "erli", "manual", "dobraszklarnia") \
             or any(isinstance(it, dict) and it.get("gross") for it in items)  # oteko из WooCommerce
 
         # Address
@@ -4616,7 +4617,7 @@ async def export_orders(
             item_qty = int(it.get("qty", 1))
             item_price_raw = float(it.get("price") or 0)
 
-            if is_brutto_source:
+            if is_brutto_source or it.get("gross") is True:
                 brutto_per_unit = item_price_raw
             else:
                 brutto_per_unit = round(item_price_raw * 1.23, 2)
