@@ -539,8 +539,32 @@ def _suggest(name: str, products: list, n: int = 3) -> list:
         score = w(common) / (w(b) + 0.5 * w(a - b))
         scored.append((score, p))
     scored.sort(key=lambda x: (-x[0], x[1]["weight_kg"] is None))
-    return [{"id": p["id"], "name": p["name"], "weight_kg": p["weight_kg"], "score": round(sc, 2)}
-            for sc, p in scored[:n]]
+    out = []
+    for sc, p in scored[:n]:
+        b = p["_tok"]
+        dig = {t for t in b if any(ch.isdigit() for ch in t)}
+        wrd = b - dig
+        out.append({"id": p["id"], "name": p["name"], "weight_kg": p["weight_kg"], "score": round(sc, 2),
+                    "dig_cov": (len(dig & a) / len(dig)) if dig else 1.0,
+                    "wrd_cov": (len(wrd & a) / len(wrd)) if wrd else 1.0})
+    return out
+
+
+def _is_confident(sug: list) -> bool:
+    """Уверенная подсказка: все цифры товара (толщина, размеры, длина) есть
+    в позиции, слова (цвет, тип) почти все совпали, и второй вариант заметно хуже."""
+    if not sug:
+        return False
+    t = sug[0]
+    if t["dig_cov"] < 1 or t["wrd_cov"] < 0.8:
+        return False
+    if len(sug) > 1:
+        s2 = sug[1]
+        if s2["dig_cov"] >= 1 and s2["wrd_cov"] >= t["wrd_cov"]:
+            return False
+        if t["score"] - s2["score"] < 0.05:
+            return False
+    return True
 
 
 @router.get("/api/catalog/unlinked")
@@ -594,6 +618,7 @@ async def api_unlinked(request: Request, since: str = "2026-11-12"):
     for a in out:
         a["last"] = a["last"].isoformat() if a["last"] else None
         a["suggest"] = _suggest(a["name"], products)
+        a["confident"] = _is_confident(a["suggest"])
     return JSONResponse({"items": out, "since": since_dt.date().isoformat()})
 
 
@@ -625,9 +650,16 @@ async def api_link(request: Request):
               SET product_id=EXCLUDED.product_id, item_name=EXCLUDED.item_name,
                   created_by=EXCLUDED.created_by, created_at=NOW()
         """, source, key, name, pid, user.get("email", ""))
-        # Пересчёт заказов этого магазина, где есть такая позиция
-        rows = await conn.fetch("SELECT id, items_json FROM orders WHERE source=$1", source)
-        touched = 0
+        touched = await _relink(conn, source, {key})
+    return JSONResponse({"ok": True, "orders": touched, "product": p["name"],
+                         "weight_kg": float(p["weight_kg"]) if p["weight_kg"] is not None else None})
+
+
+async def _relink(conn, source: str, keys: set) -> int:
+    """Пересчитать заказы магазина, где есть позиции с этими названиями."""
+    rows = await conn.fetch("SELECT id, items_json FROM orders WHERE source=$1", source)
+    touched = 0
+    if True:
         for r in rows:
             try:
                 items = json.loads(r["items_json"] or "[]")
@@ -637,7 +669,7 @@ async def api_link(request: Request):
                 continue
             hit = False
             for it in items:
-                if not isinstance(it, dict) or _name_key(_item_raw_name(it)) != key:
+                if not isinstance(it, dict) or _name_key(_item_raw_name(it)) not in keys:
                     continue
                 if it.get("product_id") and not it.get("linked"):
                     continue          # уже найден по EAN — не трогаем
@@ -651,8 +683,46 @@ async def api_link(request: Request):
             await conn.execute("UPDATE orders SET items_json=$1, weight_kg=$2 WHERE id=$3",
                                json.dumps(items, ensure_ascii=False), weight, r["id"])
             touched += 1
-    return JSONResponse({"ok": True, "orders": touched, "product": p["name"],
-                         "weight_kg": float(p["weight_kg"]) if p["weight_kg"] is not None else None})
+    return touched
+
+
+@router.post("/api/catalog/link-bulk")
+async def api_link_bulk(request: Request):
+    """Привязать сразу много позиций (кнопка «Powiąż pewne»)."""
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "products"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
+    body = await request.json()
+    links = body.get("links") or []
+    pool = await _get_pool()
+    by_src = {}
+    n = 0
+    async with pool.acquire() as conn:
+        valid = {r["id"] for r in await conn.fetch("SELECT id FROM products")}
+        async with conn.transaction():
+            for l in links[:2000]:
+                source = (l.get("source") or "").strip()
+                name = (l.get("name") or "").strip()
+                try:
+                    pid = int(l.get("product_id"))
+                except Exception:
+                    continue
+                if not source or not name or pid not in valid:
+                    continue
+                key = _name_key(name)
+                await conn.execute("""
+                    INSERT INTO catalog_links (source, item_key, item_name, product_id, created_by)
+                    VALUES ($1,$2,$3,$4,$5)
+                    ON CONFLICT (source, item_key) DO UPDATE
+                      SET product_id=EXCLUDED.product_id, item_name=EXCLUDED.item_name,
+                          created_by=EXCLUDED.created_by, created_at=NOW()
+                """, source, key, name, pid, "auto:" + user.get("email", ""))
+                by_src.setdefault(source, set()).add(key)
+                n += 1
+        touched = 0
+        for source, keys in by_src.items():
+            touched += await _relink(conn, source, keys)
+    return JSONResponse({"ok": True, "linked": n, "orders": touched})
 
 
 @router.post("/api/products/bulk")

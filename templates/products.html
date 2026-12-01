@@ -65,6 +65,9 @@
             background:var(--input-bg);color:var(--ink);width:100%;}
         .ul-go{border:0;border-radius:8px;padding:7px 12px;font:600 12.5px inherit;cursor:pointer;background:var(--accent);color:#fff;white-space:nowrap;}
         .ul-go:disabled{opacity:.5;cursor:default;}
+        .ul-sure{display:inline-block;font-size:10.5px;font-weight:700;color:#15803d;background:rgba(22,163,74,.12);
+            border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:1px;}
+        #ul-auto{background:#16a34a;}
         .ul-hint{font-size:12.5px;color:var(--muted);margin:0 0 12px;max-width:820px;}
         @media (max-width:700px){ .pr-grid{grid-template-columns:1fr;} .hide-sm{display:none;} }
     </style>
@@ -115,6 +118,8 @@
         <div class="pr-tools">
             <input type="text" id="ul-q" data-i18n-ph="ul_search" placeholder="Szukaj w pozycjach" oninput="renderUnlinked()">
             <select id="ul-src" onchange="renderUnlinked()"></select>
+            <label><input type="checkbox" id="ul-only-unsure" onchange="renderUnlinked()"> <span data-i18n="ul_only_unsure">Tylko niepewne</span></label>
+            <button type="button" class="ul-go" id="ul-auto" onclick="linkConfident()"></button>
             <span class="pr-count" id="ul-count"></span>
         </div>
         <table class="tbl">
@@ -221,7 +226,9 @@ EKOMAT.extend({
     ul_hint:'Sklepy nie przysyłają kodów EAN, tylko własne nazwy. Powiąż nazwę ze sklepu z produktem z katalogu raz — waga i nazwa pojawią się we wszystkich zamówieniach z tą pozycją, także w przyszłych.',
     ul_th_item:'Pozycja ze sklepu', ul_th_orders:'Zamówień', ul_th_product:'Produkt z katalogu',
     ul_other:'Inny produkt — wpisz nazwę', ul_go:'Powiąż', ul_done:'Powiązano. Zaktualizowano zamówień:',
-    ul_noweight:'brak wagi', ul_empty:'Wszystko powiązane', ul_pick:'Wybierz produkt z listy', ul_shown:'pozycji'
+    ul_noweight:'brak wagi', ul_empty:'Wszystko powiązane', ul_pick:'Wybierz produkt z listy', ul_shown:'pozycji',
+    ul_only_unsure:'Tylko niepewne', ul_auto:'Powiąż pewne', ul_sure:'pewne',
+    ul_auto_q:'Powiązać automatycznie pozycje oznaczone „pewne”? Liczba:', ul_auto_done:'Powiązano pozycji: {n}. Zaktualizowano zamówień: {o}.'
   },
   ru:{
     nav_dash:'Сводка', nav_orders:'Заказы', nav_users:'Пользователи', nav_products:'Каталог',nav_assistant:'Помощник', logout:'Выйти',
@@ -245,7 +252,9 @@ EKOMAT.extend({
     ul_hint:'Магазины не присылают EAN, только свои названия. Один раз привяжи название из магазина к товару каталога — вес и название появятся во всех заказах с этой позицией, и в будущих тоже.',
     ul_th_item:'Позиция из магазина', ul_th_orders:'Заказов', ul_th_product:'Товар из каталога',
     ul_other:'Другой товар — начни вводить название', ul_go:'Привязать', ul_done:'Привязано. Обновлено заказов:',
-    ul_noweight:'нет веса', ul_empty:'Всё привязано', ul_pick:'Выбери товар из списка', ul_shown:'позиций'
+    ul_noweight:'нет веса', ul_empty:'Всё привязано', ul_pick:'Выбери товар из списка', ul_shown:'позиций',
+    ul_only_unsure:'Только неуверенные', ul_auto:'Привязать уверенные', ul_sure:'уверенно',
+    ul_auto_q:'Привязать автоматически позиции с пометкой «уверенно»? Количество:', ul_auto_done:'Привязано позиций: {n}. Обновлено заказов: {o}.'
   }
 });
 var T = function(k){ return EKOMAT.t(k); };
@@ -292,8 +301,13 @@ function renderUnlinked() {
     fillAllList();
     var q = document.getElementById('ul-q').value.trim().toLowerCase();
     var src = document.getElementById('ul-src').value;
+    var unsure = document.getElementById('ul-only-unsure').checked;
+    var nSure = UL.filter(function(x){ return x.confident; }).length;
+    var ab = document.getElementById('ul-auto');
+    ab.textContent = T('ul_auto') + ' (' + nSure + ')'; ab.disabled = !nSure;
     var list = UL.filter(function(x){
         if (src && x.source !== src) return false;
+        if (unsure && x.confident) return false;
         return !q || (x.name + ' ' + x.sku).toLowerCase().indexOf(q) >= 0;
     });
     document.getElementById('ul-count').textContent = list.length + ' ' + T('ul_shown');
@@ -309,7 +323,7 @@ function renderUnlinked() {
         }).join('');
         return '<tr id="ul-row-' + i + '">'
             + '<td><div class="ul-src">' + esc(SRC_NAMES[x.source] || x.source) + '</div>'
-            + '<div class="ul-name">' + esc(x.name) + '</div>'
+            + '<div class="ul-name">' + esc(x.name) + (x.confident ? '<span class="ul-sure">' + esc(T('ul_sure')) + '</span>' : '') + '</div>'
             + (x.sku ? '<div class="ul-sku">' + esc(x.sku) + '</div>' : '') + '</td>'
             + '<td class="r">' + x.orders + '</td>'
             + '<td><div class="ul-pick">' + sug
@@ -343,6 +357,22 @@ function linkItem(i, btn) {
             showToastMsg(T('ul_done') + ' ' + d.orders);
         })
         .catch(function(){ btn.disabled = false; alert(T('q_err')); });
+}
+function linkConfident() {
+    var sure = UL.filter(function(x){ return x.confident && x.suggest && x.suggest.length; });
+    if (!sure.length) return;
+    if (!confirm(T('ul_auto_q') + ' ' + sure.length)) return;
+    var b = document.getElementById('ul-auto'); b.disabled = true;
+    fetch('/api/catalog/link-bulk', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({links: sure.map(function(x){ return {source: x.source, name: x.name, product_id: x.suggest[0].id}; })})})
+        .then(function(r){ return r.json(); })
+        .then(function(d) {
+            if (!d.ok) { alert(d.error || T('q_err')); b.disabled = false; return; }
+            UL = UL.filter(function(x){ return !x.confident; });
+            updUlBadge(); renderUnlinked();
+            showToastMsg(T('ul_auto_done').replace('{n}', d.linked).replace('{o}', d.orders));
+        })
+        .catch(function(){ alert(T('q_err')); b.disabled = false; });
 }
 function showToastMsg(txt) {
     var t = document.getElementById('toast');
