@@ -72,6 +72,21 @@ async def init_catalog_tables(conn):
     """)
     await conn.execute("CREATE INDEX IF NOT EXISTS idx_product_codes_code ON product_codes (code)")
     await conn.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS weight_kg NUMERIC(10,2)")
+    # Привязки позиций магазинов к каталогу. Магазины EAN не присылают —
+    # только своё название/сигнатуру. Один раз привязали «как это называется
+    # в магазине» → товар каталога, дальше вес и название подставляются сами.
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS catalog_links (
+            id          SERIAL PRIMARY KEY,
+            source      VARCHAR(50) NOT NULL,
+            item_key    TEXT NOT NULL,
+            item_name   TEXT DEFAULT '',
+            product_id  INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+            created_by  VARCHAR(255) DEFAULT '',
+            created_at  TIMESTAMP DEFAULT NOW(),
+            UNIQUE(source, item_key)
+        )
+    """)
 
     n = await conn.fetchval("SELECT COUNT(*) FROM products")
     if n == 0 and SEED_FILE.exists():
@@ -208,9 +223,14 @@ def order_weight(items: list):
     return (round(total, 2) if any_w else None), complete
 
 
-async def apply_catalog(conn, items: list) -> list:
+def _item_raw_name(it: dict) -> str:
+    return (it.get("orig_name") or it.get("full_name") or it.get("name") or "").strip()
+
+
+async def apply_catalog(conn, items: list, source: str = "") -> list:
     """Для заказов из магазинов: если код позиции есть в каталоге — подставляем
-    название и вес из каталога. Исходное название сохраняем в orig_name."""
+    название и вес из каталога. Исходное название сохраняем в orig_name.
+    Если кода нет — ищем ручную привязку (catalog_links) по названию из магазина."""
     want = []
     for it in items:
         if it.get("product_id"):
@@ -233,6 +253,30 @@ async def apply_catalog(conn, items: list) -> list:
             if p["weight_kg"] is not None and _f(it.get("weight")) is None:
                 it["weight"] = float(p["weight_kg"])
             break
+    if source:
+        keys = {_name_key(_item_raw_name(it)) for it in items
+                if not it.get("product_id") and _item_raw_name(it)}
+        if keys:
+            rows = await conn.fetch("""
+                SELECT l.item_key, p.id, p.name, p.weight_kg FROM catalog_links l
+                JOIN products p ON p.id = l.product_id
+                WHERE l.source=$1 AND l.item_key = ANY($2::text[])
+            """, source, list(keys))
+            by_key = {r["item_key"]: r for r in rows}
+            for it in items:
+                if it.get("product_id"):
+                    continue
+                raw = _item_raw_name(it)
+                p = by_key.get(_name_key(raw))
+                if not p:
+                    continue
+                it["orig_name"] = raw
+                it["name"] = p["name"]
+                it["full_name"] = p["name"]
+                it["product_id"] = p["id"]
+                it["linked"] = True
+                if p["weight_kg"] is not None:
+                    it["weight"] = float(p["weight_kg"])
     return items
 
 
@@ -250,7 +294,7 @@ async def apply_catalog_to_order(conn, source: str, external_id: str):
     if not isinstance(items, list) or not items:
         return
     before = json.dumps(items, ensure_ascii=False, sort_keys=True)
-    items = await apply_catalog(conn, items)
+    items = await apply_catalog(conn, items, source)
     weight, _ = order_weight(items)
     after = json.dumps(items, ensure_ascii=False, sort_keys=True)
     if after != before or weight is not None:
@@ -450,6 +494,160 @@ async def api_product_delete(pid: int, request: Request):
     async with pool.acquire() as conn:
         await conn.execute("UPDATE products SET active=FALSE, updated_at=NOW() WHERE id=$1", pid)
     return JSONResponse({"ok": True})
+
+
+# ---------- Привязка позиций магазинов к каталогу ----------
+
+_TOK_RE = re.compile(r"[a-z0-9]+")
+
+
+def _tokens(s: str) -> set:
+    import unicodedata
+    s = unicodedata.normalize("NFKD", (s or "").lower().replace("ł", "l"))
+    s = "".join(ch for ch in s if not unicodedata.combining(ch)).replace(",", ".")
+    out = set()
+    # Размеры в метрах («Szerokość: 2,1 - Długość: 7») → в мм, как в названиях каталога
+    for m in re.finditer(r"(szerokosc|dlugosc)\s*:?\s*(\d+(?:\.\d+)?)", s):
+        v = float(m.group(2))
+        if v < 20:
+            out.add(str(int(round(v * 1000))))
+    s = re.sub(r"(\d)\.(\d)", r"\1\2", s)
+    for t in _TOK_RE.findall(s.replace("×", "x").replace("*", "x")):
+        out.add(t)
+        m = re.fullmatch(r"(\d+)x(\d+)", t)
+        if m:
+            out.update(m.groups())
+        m = re.fullmatch(r"(\d+)(mm|m|mb|cm|kg)", t)
+        if m:
+            out.add(m.group(1))
+    return out
+
+
+def _suggest(name: str, products: list, n: int = 3) -> list:
+    a = _tokens(name)
+    if not a:
+        return []
+    scored = []
+    for p in products:
+        b = p["_tok"]
+        if not b:
+            continue
+        common = a & b
+        if not common:
+            continue
+        w = lambda ts: sum(2 if any(ch.isdigit() for ch in t) else 1 for t in ts)
+        score = w(common) / (w(b) + 0.5 * w(a - b))
+        scored.append((score, p))
+    scored.sort(key=lambda x: (-x[0], x[1]["weight_kg"] is None))
+    return [{"id": p["id"], "name": p["name"], "weight_kg": p["weight_kg"], "score": round(sc, 2)}
+            for sc, p in scored[:n]]
+
+
+@router.get("/api/catalog/unlinked")
+async def api_unlinked(request: Request, days: int = 180):
+    """Позиции из магазинов, которые не нашлись в каталоге (нет веса)."""
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "products"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
+    days = max(7, min(int(days or 180), 730))
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch("""
+            SELECT id, source, external_id, items_json, COALESCE(external_created, created_at) AS dt
+            FROM orders WHERE source <> 'manual'
+              AND COALESCE(external_created, created_at) >= NOW() - ($1 || ' days')::interval
+        """, str(days))
+        prows = await conn.fetch("SELECT id, name, weight_kg FROM products WHERE active")
+    products = [{"id": r["id"], "name": r["name"],
+                 "weight_kg": float(r["weight_kg"]) if r["weight_kg"] is not None else None,
+                 "_tok": _tokens(r["name"])} for r in prows]
+    agg = {}
+    for r in rows:
+        try:
+            items = json.loads(r["items_json"] or "[]")
+        except Exception:
+            continue
+        for it in items if isinstance(items, list) else []:
+            if not isinstance(it, dict) or it.get("product_id"):
+                continue
+            raw = _item_raw_name(it)
+            if not raw:
+                continue
+            k = (r["source"], _name_key(raw))
+            a = agg.get(k)
+            if not a:
+                a = agg[k] = {"source": r["source"], "name": raw, "sku": str(it.get("sku") or ""),
+                              "orders": 0, "qty": 0, "last": None, "last_order": r["external_id"]}
+            a["orders"] += 1
+            try:
+                a["qty"] += int(float(it.get("qty") or 1))
+            except Exception:
+                a["qty"] += 1
+            if a["last"] is None or (r["dt"] and r["dt"] > a["last"]):
+                a["last"], a["last_order"] = r["dt"], r["external_id"]
+    out = sorted(agg.values(), key=lambda x: (-x["orders"], x["name"]))
+    for a in out:
+        a["last"] = a["last"].isoformat() if a["last"] else None
+        a["suggest"] = _suggest(a["name"], products)
+    return JSONResponse({"items": out, "days": days})
+
+
+@router.post("/api/catalog/link")
+async def api_link(request: Request):
+    """Привязать позицию магазина к товару и сразу пересчитать заказы с ней."""
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "products"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
+    body = await request.json()
+    source = (body.get("source") or "").strip()
+    name = (body.get("name") or "").strip()
+    try:
+        pid = int(body.get("product_id"))
+    except Exception:
+        return JSONResponse({"ok": False, "error": "product_id"}, status_code=400)
+    if not source or not name:
+        return JSONResponse({"ok": False, "error": "source/name"}, status_code=400)
+    key = _name_key(name)
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        p = await conn.fetchrow("SELECT id, name, weight_kg FROM products WHERE id=$1", pid)
+        if not p:
+            return JSONResponse({"ok": False, "error": "no product"}, status_code=404)
+        await conn.execute("""
+            INSERT INTO catalog_links (source, item_key, item_name, product_id, created_by)
+            VALUES ($1,$2,$3,$4,$5)
+            ON CONFLICT (source, item_key) DO UPDATE
+              SET product_id=EXCLUDED.product_id, item_name=EXCLUDED.item_name,
+                  created_by=EXCLUDED.created_by, created_at=NOW()
+        """, source, key, name, pid, user.get("email", ""))
+        # Пересчёт заказов этого магазина, где есть такая позиция
+        rows = await conn.fetch("SELECT id, items_json FROM orders WHERE source=$1", source)
+        touched = 0
+        for r in rows:
+            try:
+                items = json.loads(r["items_json"] or "[]")
+            except Exception:
+                continue
+            if not isinstance(items, list):
+                continue
+            hit = False
+            for it in items:
+                if not isinstance(it, dict) or _name_key(_item_raw_name(it)) != key:
+                    continue
+                if it.get("product_id") and not it.get("linked"):
+                    continue          # уже найден по EAN — не трогаем
+                it.pop("product_id", None)
+                it.pop("weight", None) if it.get("linked") else None
+                hit = True
+            if not hit:
+                continue
+            items = await apply_catalog(conn, items, source)
+            weight, _ = order_weight(items)
+            await conn.execute("UPDATE orders SET items_json=$1, weight_kg=$2 WHERE id=$3",
+                               json.dumps(items, ensure_ascii=False), weight, r["id"])
+            touched += 1
+    return JSONResponse({"ok": True, "orders": touched, "product": p["name"],
+                         "weight_kg": float(p["weight_kg"]) if p["weight_kg"] is not None else None})
 
 
 @router.post("/api/products/bulk")
