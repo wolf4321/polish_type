@@ -525,6 +525,10 @@ def _tokens(s: str) -> set:
             out.add(_num(v))
         elif unit == "cm":
             out.add(_num(v * 10))
+        elif unit == "mm":
+            out.add(_num(v))
+            if v < 40:                                  # толщина/ширина: «6mm» — отдельный признак
+                out.add("mm" + _num(v))
         else:
             out.add(_num(v))
             if v < 20 and abs(v - int(v)) > 1e-9:       # 2.1 (метры без единицы) → 2100
@@ -558,14 +562,17 @@ def _suggest(name: str, products: list, n: int = 3) -> list:
     out = []
     for sc, p in scored[:n * 4]:
         b = p["_tok"]
-        dig = {t for t in b if t[:1].isdigit()}
+        dig = {t for t in b if t[:1].isdigit() or t.startswith("mm")}
+        big_p = [t for t in b if t[:1].isdigit() and float(t) >= 1000]
+        # Размеры позиции (≥1000 мм) должны быть в товаре: «6,5x2,1» ≠ «2100x2000»
+        big_ok = (not big_p) or all(_num_in(t, set(big_p)) for t in a if t[:1].isdigit() and float(t) >= 1000)
         wrd = b - dig
         norm = lambda ts: {_SYN.get(t, t) for t in ts}
         key_ok = (norm(wrd) & _KEY) <= norm(a)
         out.append({"id": p["id"], "name": p["name"], "weight_kg": p["weight_kg"], "score": round(sc, 2),
                     "dig_cov": (sum(1 for t in dig if _num_in(t, a)) / len(dig)) if dig else 1.0,
                     "wrd_cov": (len(wrd & a) / len(wrd)) if wrd else 1.0,
-                    "key_ok": key_ok})
+                    "key_ok": key_ok and big_ok})
     out.sort(key=lambda x: (not x["key_ok"], -x["score"]))
     return out[:n]
 
