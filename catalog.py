@@ -513,6 +513,7 @@ def _tokens(s: str) -> set:
     import unicodedata
     s = unicodedata.normalize("NFKD", (s or "").lower().replace("ł", "l"))
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    s = s.replace("мм", "mm").replace("м", "m")
     s = s.replace(",", ".").replace("×", " ").replace("*", " ")
     s = re.sub(r"(\d)x(\d)", r"\1 \2", s)
     s = re.sub(r"(\d)x(\d)", r"\1 \2", s)
@@ -565,7 +566,7 @@ def _suggest(name: str, products: list, n: int = 3) -> list:
         dig = {t for t in b if t[:1].isdigit() or t.startswith("mm")}
         big_p = [t for t in b if t[:1].isdigit() and float(t) >= 1000]
         # Размеры позиции (≥1000 мм) должны быть в товаре: «6,5x2,1» ≠ «2100x2000»
-        big_ok = (not big_p) or all(_num_in(t, set(big_p)) for t in a if t[:1].isdigit() and float(t) >= 1000)
+        big_ok = (len(big_p) < 2) or all(_num_in(t, set(big_p)) for t in a if t[:1].isdigit() and float(t) >= 1000)
         wrd = b - dig
         norm = lambda ts: {_SYN.get(t, t) for t in ts}
         key_ok = (norm(wrd) & _KEY) <= norm(a)
@@ -581,7 +582,8 @@ def _suggest(name: str, products: list, n: int = 3) -> list:
 # Если такое слово есть у товара каталога, оно должно быть и в позиции.
 _KEY = {"alumin", "poliwe", "bezbar", "grafit", "dymion", "mleczn", "braz", "zielon",
         "rozowy", "lity", "komoro", "lux", "mocna", "duza", "proste", "domek", "mini", "eko", "nano",
-        "antrac", "biala", "bialy", "t_f", "t_h", "t_u", "gorny", "dolny"}
+        "antrac", "biala", "bialy", "t_f", "t_h", "t_u", "gorny", "dolny",
+        "rama", "przedl", "okienk", "zestaw", "uszcze", "tasma", "podkla", "profil", "szklar"}
 _SYN = {"opal": "mleczn", "brazow": "braz"}
 
 
