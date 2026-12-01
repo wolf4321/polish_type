@@ -544,19 +544,24 @@ def _suggest(name: str, products: list, n: int = 3) -> list:
 
 
 @router.get("/api/catalog/unlinked")
-async def api_unlinked(request: Request, days: int = 180):
+async def api_unlinked(request: Request, since: str = "2026-11-12"):
     """Позиции из магазинов, которые не нашлись в каталоге (нет веса)."""
     user = await get_current_user(request)
     if not user or not has_perm(user, "products"):
         return JSONResponse({"error": "Access denied"}, status_code=403)
-    days = max(7, min(int(days or 180), 730))
+    # По умолчанию — с 12.11.2026: с этого дня oteko на WooCommerce, старые названия PrestaShop не тянем
+    from datetime import datetime as _dt
+    try:
+        since_dt = _dt.fromisoformat((since or "2026-11-12")[:10])
+    except Exception:
+        since_dt = _dt(2026, 11, 12)
     pool = await _get_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch("""
             SELECT id, source, external_id, items_json, COALESCE(external_created, created_at) AS dt
             FROM orders WHERE source <> 'manual'
-              AND COALESCE(external_created, created_at) >= NOW() - ($1 || ' days')::interval
-        """, str(days))
+              AND COALESCE(external_created, created_at) >= $1
+        """, since_dt)
         prows = await conn.fetch("SELECT id, name, weight_kg FROM products WHERE active")
     products = [{"id": r["id"], "name": r["name"],
                  "weight_kg": float(r["weight_kg"]) if r["weight_kg"] is not None else None,
@@ -589,7 +594,7 @@ async def api_unlinked(request: Request, days: int = 180):
     for a in out:
         a["last"] = a["last"].isoformat() if a["last"] else None
         a["suggest"] = _suggest(a["name"], products)
-    return JSONResponse({"items": out, "days": days})
+    return JSONResponse({"items": out, "since": since_dt.date().isoformat()})
 
 
 @router.post("/api/catalog/link")
