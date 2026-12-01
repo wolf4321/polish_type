@@ -498,28 +498,44 @@ async def api_product_delete(pid: int, request: Request):
 
 # ---------- Привязка позиций магазинов к каталогу ----------
 
-_TOK_RE = re.compile(r"[a-z0-9]+")
+_TOK_RE = re.compile(r"[a-z]+")
+_NUM_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(mm|cm|mb|metr\w*|m)?(?![a-z0-9])")
+_STOP = {"do", "z", "ze", "na", "i", "typ", "typu", "mm", "m", "mb", "cm", "szt", "x", "l", "gr", "szer",
+         "dlugosc", "szerokosc", "grubosc", "gestosc", "waga", "profilu", "uv", "metrow", "metry", "metra"}
+
+
+def _num(v: float) -> str:
+    return str(int(v)) if abs(v - int(v)) < 1e-9 else ("%g" % v)
 
 
 def _tokens(s: str) -> set:
+    """Токены для сравнения названий: числа (в мм и как есть) и основы слов (6 букв)."""
     import unicodedata
     s = unicodedata.normalize("NFKD", (s or "").lower().replace("ł", "l"))
-    s = "".join(ch for ch in s if not unicodedata.combining(ch)).replace(",", ".")
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    s = s.replace(",", ".").replace("×", " ").replace("*", " ")
+    s = re.sub(r"(\d)x(\d)", r"\1 \2", s)
+    s = re.sub(r"(\d)x(\d)", r"\1 \2", s)
     out = set()
-    # Размеры в метрах («Szerokość: 2,1 - Długość: 7») → в мм, как в названиях каталога
-    for m in re.finditer(r"(szerokosc|dlugosc)\s*:?\s*(\d+(?:\.\d+)?)", s):
-        v = float(m.group(2))
-        if v < 20:
-            out.add(str(int(round(v * 1000))))
-    s = re.sub(r"(\d)\.(\d)", r"\1\2", s)
-    for t in _TOK_RE.findall(s.replace("×", "x").replace("*", "x")):
-        out.add(t)
-        m = re.fullmatch(r"(\d+)x(\d+)", t)
-        if m:
-            out.update(m.groups())
-        m = re.fullmatch(r"(\d+)(mm|m|mb|cm|kg)", t)
-        if m:
-            out.add(m.group(1))
+    for m in _NUM_RE.finditer(s):
+        v = float(m.group(1))
+        unit = m.group(2) or ""
+        if unit.startswith("m") and unit != "mm":       # метры: 6 m → 6000
+            out.add(_num(v * 1000))
+            out.add(_num(v))
+        elif unit == "cm":
+            out.add(_num(v * 10))
+        else:
+            out.add(_num(v))
+            if v < 20 and abs(v - int(v)) > 1e-9:       # 2.1 (метры без единицы) → 2100
+                out.add(_num(round(v * 1000)))
+    for w in _TOK_RE.findall(re.sub(r"\d+(?:\.\d+)?", " ", s)):
+        if w in ("f", "h", "u"):            # тип профиля: F, H, U
+            out.add("t_" + w)
+            continue
+        if len(w) < 2 or w in _STOP:
+            continue
+        out.add(w[:6])
     return out
 
 
@@ -540,14 +556,45 @@ def _suggest(name: str, products: list, n: int = 3) -> list:
         scored.append((score, p))
     scored.sort(key=lambda x: (-x[0], x[1]["weight_kg"] is None))
     out = []
-    for sc, p in scored[:n]:
+    for sc, p in scored[:n * 4]:
         b = p["_tok"]
-        dig = {t for t in b if any(ch.isdigit() for ch in t)}
+        dig = {t for t in b if t[:1].isdigit()}
         wrd = b - dig
+        norm = lambda ts: {_SYN.get(t, t) for t in ts}
+        key_ok = (norm(wrd) & _KEY) <= norm(a)
         out.append({"id": p["id"], "name": p["name"], "weight_kg": p["weight_kg"], "score": round(sc, 2),
-                    "dig_cov": (len(dig & a) / len(dig)) if dig else 1.0,
-                    "wrd_cov": (len(wrd & a) / len(wrd)) if wrd else 1.0})
-    return out
+                    "dig_cov": (sum(1 for t in dig if _num_in(t, a)) / len(dig)) if dig else 1.0,
+                    "wrd_cov": (len(wrd & a) / len(wrd)) if wrd else 1.0,
+                    "key_ok": key_ok})
+    out.sort(key=lambda x: (not x["key_ok"], -x["score"]))
+    return out[:n]
+
+
+# Слова, которые обязаны совпасть: материал, цвет, модель теплицы.
+# Если такое слово есть у товара каталога, оно должно быть и в позиции.
+_KEY = {"alumin", "poliwe", "bezbar", "grafit", "dymion", "mleczn", "braz", "zielon",
+        "rozowy", "lity", "komoro", "lux", "mocna", "duza", "proste", "domek", "mini", "eko", "nano",
+        "antrac", "biala", "bialy", "t_f", "t_h", "t_u", "gorny", "dolny"}
+_SYN = {"opal": "mleczn", "brazow": "braz"}
+
+
+def _num_in(t: str, a: set) -> bool:
+    """Число есть в позиции — точно или с допуском 5% (2,1 м ≈ «2 metry»)."""
+    if t in a:
+        return True
+    try:
+        v = float(t)
+    except ValueError:
+        return False
+    for x in a:
+        if x[:1].isdigit():
+            try:
+                y = float(x)
+            except ValueError:
+                continue
+            if v and abs(v - y) / v <= 0.051:
+                return True
+    return False
 
 
 def _is_confident(sug: list) -> bool:
@@ -556,13 +603,13 @@ def _is_confident(sug: list) -> bool:
     if not sug:
         return False
     t = sug[0]
-    if t["dig_cov"] < 1 or t["wrd_cov"] < 0.8:
+    if t["dig_cov"] < 1 or t["wrd_cov"] < 0.6 or not t.get("key_ok"):
         return False
     if len(sug) > 1:
         s2 = sug[1]
-        if s2["dig_cov"] >= 1 and s2["wrd_cov"] >= t["wrd_cov"]:
+        if s2["dig_cov"] >= 1 and s2.get("key_ok") and s2["wrd_cov"] >= t["wrd_cov"]:
             return False
-        if t["score"] - s2["score"] < 0.05:
+        if s2.get("key_ok") and t["score"] - s2["score"] < 0.05:
             return False
     return True
 
