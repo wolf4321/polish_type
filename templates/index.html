@@ -93,6 +93,25 @@
         </div>
     </div>
 
+    {% if user and 'prices' in (user.permissions or '').split(',') %}
+    <div class="section" id="ads-section">
+        <div class="section-head">
+            <h3 data-i18n="ads_title">Reklama → realne zamówienia</h3>
+            <span style="font-size:12px;color:var(--faint);" data-i18n="ads_hint">Zamówienia z panelu bez anulowanych · wydatki z kont Google Ads</span>
+        </div>
+        <div id="ads-container"><div class="empty" data-i18n="loading">Ładowanie...</div></div>
+    </div>
+    {% endif %}
+
+    <div class="section" id="where-section">
+        <div class="section-head">
+            <h3 data-i18n="where_title">Skąd sprzedaż</h3>
+            <span style="font-size:12px;color:var(--faint);" data-i18n="where_hint">Kanał każdego zamówienia · bez anulowanych</span>
+        </div>
+        <div id="where-container"><div class="empty" data-i18n="loading">Ładowanie...</div></div>
+        <div id="coverage-line" style="font-size:12px;color:var(--faint);margin-top:12px;"></div>
+    </div>
+
     <div class="section">
         <div class="section-head">
             <h3 data-i18n="chart_title">Zamówienia i przychód dziennie</h3>
@@ -145,11 +164,6 @@
         </table>
     </div>
 
-    <div class="section">
-        <h3 style="margin-bottom:18px;" data-i18n="channels">Kanały ruchu wg sklepu</h3>
-        <div id="channels-container"><div class="empty" data-i18n="loading">Ładowanie...</div></div>
-    </div>
-
     <div class="grid-2">
         <div class="section" style="margin-bottom:0;">
             <h3 style="margin-bottom:18px;" data-i18n="campaigns">Kampanie reklamowe</h3>
@@ -198,7 +212,17 @@ EKOMAT.extend({
       no_data:'Brak danych w wybranym okresie',
       no_channels:'Brak danych o kanałach ruchu.<br>Uruchom pełną synchronizację, aby pobrać UTM.',
       no_campaigns:'Brak danych o kampaniach.',no_devices:'Brak danych o urządzeniach.',
-      th_channel:'Kanał',th_type:'Typ',th_pct:'%',th_campaign:'Kampania'},
+      th_channel:'Kanał',th_type:'Typ',th_pct:'%',th_campaign:'Kampania',
+      ads_title:'Reklama → realne zamówienia',ads_hint:'Zamówienia z panelu bez anulowanych · wydatki z kont Google Ads',
+      where_title:'Skąd sprzedaż',where_hint:'Kanał każdego zamówienia · bez anulowanych',
+      th_shop:'Sklep',th_spend:'Wydatki Google',th_g_orders:'Zam. z Google',th_g_rev:'Przychód z Google',
+      th_g_roas:'ROAS Google',th_cpa:'Koszt zam.',th_shop_all:'Wszystkie zam. sklepu',th_shop_roas:'ROAS sklepu',
+      th_share:'% przychodu',no_token:'brak połączenia z Subbotą',cov_known:'Źródło znane',cov_tracker:'przez tracker',
+      ch_google_ads:'Google Ads',ch_meta_ads:'Meta Ads (FB/IG)',ch_organic:'Wyszukiwarka (organicznie)',
+      ch_social:'FB/IG bez reklamy',ch_email:'E-mail',ch_referral:'Inne strony',ch_direct:'Wejście bezpośrednie',
+      ch_other_paid:'Inna reklama',ch_shop_admin:'Dodane w adminie sklepu',ch_unknown:'Brak danych o źródle',
+      ch_allegro:'Allegro',ch_erli:'Erli',ch_manual:'Ręczne (telefon / e-mail)',
+      roas_note:'ROAS Google — tylko zamówienia z kliknięcia w reklamę Google. ROAS sklepu — cała sprzedaż sklepu / wydatki.'},
   ru:{nav_dash:'Панель',nav_orders:'Заказы',nav_users:'Пользователи',nav_products:'Каталог',nav_assistant:'Помощник',logout:'Выйти',
       dashboard:'Панель',subtitle:'Продажи по всем каналам',all_sources:'Все источники',
       src_manual:'Вручную',apply:'Применить',loading:'Загрузка...',
@@ -212,7 +236,17 @@ EKOMAT.extend({
       no_data:'Нет данных за выбранный период',
       no_channels:'Нет данных о каналах трафика.<br>Запусти полную синхронизацию, чтобы подтянуть UTM.',
       no_campaigns:'Нет данных о кампаниях.',no_devices:'Нет данных об устройствах.',
-      th_channel:'Канал',th_type:'Тип',th_pct:'%',th_campaign:'Кампания'}
+      th_channel:'Канал',th_type:'Тип',th_pct:'%',th_campaign:'Кампания',
+      ads_title:'Реклама → реальные заказы',ads_hint:'Заказы из панели без отменённых · расход из кабинетов Google Ads',
+      where_title:'Откуда продажи',where_hint:'Канал каждого заказа · без отменённых',
+      th_shop:'Магазин',th_spend:'Расход Google',th_g_orders:'Заказов с Google',th_g_rev:'Выручка с Google',
+      th_g_roas:'ROAS Google',th_cpa:'Цена заказа',th_shop_all:'Все заказы магазина',th_shop_roas:'ROAS магазина',
+      th_share:'% выручки',no_token:'нет связи с Субботой',cov_known:'Источник известен',cov_tracker:'через трекер',
+      ch_google_ads:'Google Ads',ch_meta_ads:'Meta Ads (FB/IG)',ch_organic:'Поиск (органика)',
+      ch_social:'FB/IG без рекламы',ch_email:'E-mail',ch_referral:'Другие сайты',ch_direct:'Прямой заход',
+      ch_other_paid:'Другая реклама',ch_shop_admin:'Создан в админке магазина',ch_unknown:'Нет данных об источнике',
+      ch_allegro:'Allegro',ch_erli:'Erli',ch_manual:'Вручную (телефон / почта)',
+      roas_note:'ROAS Google — только заказы после клика по рекламе Google. ROAS магазина — все продажи магазина / расход.'}
 });
 
 var T = function(k){ return EKOMAT.t(k); };
@@ -243,10 +277,10 @@ function cssVar(n){ return getComputedStyle(document.documentElement).getPropert
   applyFilters();
 })();
 
-function applyFilters(){ loadDashboardStats(); loadChart(); }
+function applyFilters(){ loadDashboardStats(); loadChart(); loadAttribution(); }
 
 window.onEkomatThemeChange = function(){ if (lastDaily) renderChart(lastDaily); };
-window.onEkomatLangChange  = function(){ if (lastStats) paintStats(lastStats); };
+window.onEkomatLangChange  = function(){ if (lastStats) paintStats(lastStats); if (lastAttr) paintAttribution(lastAttr); };
 
 function loadDashboardStats(){
   var from = document.getElementById('f-from').value;
@@ -279,8 +313,6 @@ function paintStats(d){
 
   renderSourceTable(bySrc, d.by_seller);
   renderSourceBars(bySrc, d.by_seller);
-  renderChannels(d.by_channel || [], bySrc);
-  renderCampaigns(d.by_campaign || []);
   renderDevices(d.by_device || []);
 }
 
@@ -430,6 +462,118 @@ function renderChannels(byChannel, bySrc){
   box.innerHTML = html || '<div class="empty">' + T('no_channels') + '</div>';
 }
 
+
+var lastAttr = null;
+var CH_ORDER = ['google_ads','meta_ads','organic','social','email','referral','other_paid','direct','shop_admin','unknown','allegro','erli','manual'];
+var CH_COLOR = {google_ads:'#4b7bf5',meta_ads:'#1877f2',organic:'#22b062',social:'#7aa7ff',email:'#9b6ef7',referral:'#8a8f98',
+                other_paid:'#c2410c',direct:'#6b7280',shop_admin:'#a3a3a3',unknown:'#d4d4d4',allegro:'#f5763d',erli:'#e24a8a',manual:'#9b6ef7'};
+var SHOPS3 = ['oteko','dobraszklarnia','cieplarnia'];
+
+function loadAttribution(){
+  var from = document.getElementById('f-from').value;
+  var to = document.getElementById('f-to').value;
+  var source = document.getElementById('f-source').value;
+  if (!from || !to) return;
+  var url = '/api/dashboard/attribution?date_from=' + from + '&date_to=' + to + (source ? '&source=' + encodeURIComponent(source) : '');
+  fetch(url).then(function(r){ return r.json(); }).then(function(d){ lastAttr = d; paintAttribution(d); });
+}
+
+function money0(n){ return n === null || n === undefined ? '—' : Math.round(n).toLocaleString('pl-PL') + ' zł'; }
+function roasCell(v){
+  if (v === null || v === undefined) return '<td class="r num" style="color:var(--faint);">—</td>';
+  var c = v >= 4 ? '#16a34a' : (v >= 2 ? '#d97706' : '#dc2626');
+  return '<td class="r num" style="font-weight:700;color:' + c + ';">' + v.toFixed(2) + '</td>';
+}
+
+function paintAttribution(d){
+  renderAds(d.ads || []);
+  renderWhere(d.by_shop || {}, d.coverage || []);
+  renderCampaigns(d.campaigns || []);
+}
+
+function renderAds(ads){
+  var box = document.getElementById('ads-container');
+  if (!box) return;
+  if (!ads.length){ box.innerHTML = '<div class="empty">' + T('no_data') + '</div>'; return; }
+  var html = '<table class="tbl"><thead><tr><th>' + T('th_shop') + '</th><th class="r">' + T('th_spend') + '</th>'
+    + '<th class="r">' + T('th_g_orders') + '</th><th class="r">' + T('th_g_rev') + '</th><th class="r">' + T('th_g_roas') + '</th>'
+    + '<th class="r">' + T('th_cpa') + '</th><th class="r">' + T('th_shop_all') + '</th><th class="r">' + T('th_shop_roas') + '</th></tr></thead><tbody>';
+  var tSp = 0, tGo = 0, tGr = 0, tSo = 0, tSr = 0;
+  ads.forEach(function(a){
+    var err = a.error === 'no_token' ? T('no_token') : a.error;
+    tSp += a.google_spend || 0; tGo += a.google_orders || 0; tGr += a.google_revenue || 0; tSo += a.shop_orders || 0; tSr += a.shop_revenue || 0;
+    html += '<tr><td><span class="src-badge src-' + a.shop + '">' + srcLabel(a.shop) + '</span></td>'
+      + '<td class="r num">' + (err ? '<span style="color:var(--faint);font-size:11.5px;">' + err + '</span>' : money0(a.google_spend)) + '</td>'
+      + '<td class="r num" style="font-weight:600;">' + fmt(a.google_orders) + '</td>'
+      + '<td class="r num">' + money0(a.google_revenue) + '</td>'
+      + roasCell(a.google_roas)
+      + '<td class="r num" style="color:var(--muted);">' + money0(a.google_cpa) + '</td>'
+      + '<td class="r num">' + fmt(a.shop_orders) + ' · ' + money0(a.shop_revenue) + '</td>'
+      + roasCell(a.shop_roas) + '</tr>';
+  });
+  if (ads.length > 1){
+    html += '<tr style="border-top:1px solid var(--line);"><td style="font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);">' + T('total') + '</td>'
+      + '<td class="r num" style="font-weight:600;">' + (tSp ? money0(tSp) : '—') + '</td>'
+      + '<td class="r num" style="font-weight:600;">' + fmt(tGo) + '</td>'
+      + '<td class="r num" style="font-weight:600;">' + money0(tGr) + '</td>'
+      + roasCell(tSp ? tGr / tSp : null)
+      + '<td class="r num" style="color:var(--muted);">' + money0(tSp && tGo ? tSp / tGo : null) + '</td>'
+      + '<td class="r num" style="font-weight:600;">' + fmt(tSo) + ' · ' + money0(tSr) + '</td>'
+      + roasCell(tSp ? tSr / tSp : null) + '</tr>';
+  }
+  box.innerHTML = html + '</tbody></table><div style="font-size:11.5px;color:var(--faint);margin-top:10px;">' + T('roas_note') + '</div>';
+}
+
+function renderWhere(byShop, coverage){
+  var box = document.getElementById('where-container');
+  var shops = SHOPS3.filter(function(s){ return byShop[s]; });
+  var rows = {}, totalRev = 0, totalCnt = 0;
+  Object.keys(byShop).forEach(function(src){
+    var chans = byShop[src].channels || {};
+    Object.keys(chans).forEach(function(ch){
+      var r = rows[ch] || (rows[ch] = {cnt:0, revenue:0, shops:{}});
+      r.cnt += chans[ch].cnt; r.revenue += chans[ch].revenue || 0; r.shops[src] = chans[ch];
+      totalCnt += chans[ch].cnt; totalRev += chans[ch].revenue || 0;
+    });
+  });
+  var keys = CH_ORDER.filter(function(c){ return rows[c] && rows[c].cnt > 0; });
+  if (!keys.length){ box.innerHTML = '<div class="empty">' + T('no_data') + '</div>'; document.getElementById('coverage-line').innerHTML=''; return; }
+  var maxCnt = 1; keys.forEach(function(c){ if (rows[c].cnt > maxCnt) maxCnt = rows[c].cnt; });
+
+  var html = '<table class="tbl"><thead><tr><th>' + T('th_channel') + '</th><th style="width:140px;"></th>';
+  shops.forEach(function(s){ html += '<th class="r">' + srcLabel(s) + '</th>'; });
+  html += '<th class="r">' + T('th_orders') + '</th>';
+  if (showPrices) html += '<th class="r">' + T('th_revenue') + '</th><th class="r">' + T('th_share') + '</th>';
+  html += '</tr></thead><tbody>';
+  keys.forEach(function(c){
+    var r = rows[c];
+    var w = Math.max(3, r.cnt / maxCnt * 100).toFixed(0);
+    html += '<tr><td><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;background:' + (CH_COLOR[c]||'#999') + ';"></span>'
+      + '<span style="font-weight:' + (c==='google_ads'||c==='meta_ads' ? '600' : '500') + ';">' + T('ch_' + c) + '</span></td>'
+      + '<td><div class="track" style="max-width:140px;"><i style="background:' + (CH_COLOR[c]||'#999') + ';width:' + w + '%;"></i></div></td>';
+    shops.forEach(function(s){
+      var x = r.shops[s];
+      html += '<td class="r num" style="color:' + (x && x.cnt ? 'var(--ink)' : 'var(--faint)') + ';">'
+        + (x && x.cnt ? fmt(x.cnt) + (showPrices && x.revenue ? '<div style="font-size:10.5px;color:var(--faint);">' + money0(x.revenue) + '</div>' : '') : '—') + '</td>';
+    });
+    html += '<td class="r num" style="font-weight:600;">' + fmt(r.cnt) + '</td>';
+    if (showPrices) html += '<td class="r num">' + money0(r.revenue) + '</td><td class="r num" style="color:var(--muted);">'
+      + (totalRev ? (r.revenue / totalRev * 100).toFixed(1) + '%' : '—') + '</td>';
+    html += '</tr>';
+  });
+  html += '<tr style="border-top:1px solid var(--line);"><td style="font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);">' + T('total') + '</td><td></td>';
+  shops.forEach(function(s){ html += '<td class="r num" style="font-weight:600;">' + fmt(byShop[s].cnt) + '</td>'; });
+  html += '<td class="r num" style="font-weight:600;">' + fmt(totalCnt) + '</td>';
+  if (showPrices) html += '<td class="r num" style="font-weight:600;color:var(--accent);">' + money0(totalRev) + '</td><td></td>';
+  box.innerHTML = html + '</tr></tbody></table>';
+
+  var cov = coverage.map(function(c){
+    var known = c.total ? Math.round((c.total - c.unknown) / c.total * 100) : 0;
+    return srcLabel(c.source) + ' <b style="color:var(--ink);">' + known + '%</b>' + (c.tracked ? ' (' + c.tracked + ' ' + T('cov_tracker') + ')' : '');
+  });
+  document.getElementById('coverage-line').innerHTML = cov.length ? T('cov_known') + ': ' + cov.join(' · ') : '';
+}
+
 function renderCampaigns(byCampaign){
   var box = document.getElementById('campaigns-container');
   if (!byCampaign || !byCampaign.length){ box.innerHTML = '<div class="empty">' + T('no_campaigns') + '</div>'; return; }
@@ -441,7 +585,7 @@ function renderCampaigns(byCampaign){
   byCampaign.forEach(function(c){
     var name = (c.campaign || '').replace(/[{}]/g, '');
     html += '<tr><td style="font-size:12.5px;font-weight:500;">' + name + '</td>'
-          + '<td><span class="channel-badge ' + getChannelClass(c.utm_source) + '">' + c.utm_source + '</span></td>'
+          + '<td><span class="src-badge src-' + c.source + '">' + srcLabel(c.source) + '</span></td>'
           + '<td class="r num" style="font-weight:600;">' + fmt(c.cnt) + '</td>';
     if (showPrices) html += '<td class="r num">' + (c.revenue !== null ? fmtMoney(c.revenue) + ' zł' : '—') + '</td>';
     html += '</tr>';
