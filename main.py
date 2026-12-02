@@ -548,6 +548,21 @@ async def lifespan(app: FastAPI):
             )
         """)
 
+        # История статусов (с 02.12.2026): когда и с какого на какой статус перешёл заказ.
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS order_status_history (
+                id          BIGSERIAL PRIMARY KEY,
+                source      VARCHAR(50)  NOT NULL,
+                external_id VARCHAR(100) NOT NULL,
+                old_status  VARCHAR(100),
+                new_status  VARCHAR(100),
+                via         VARCHAR(20),
+                user_email  VARCHAR(200),
+                changed_at  TIMESTAMP DEFAULT NOW()
+            )
+        """)
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_osh_order ON order_status_history (source, external_id, changed_at)")
+
         # Источник заказа (трекер ot.js). Отдельная таблица — orders не трогаем.
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS order_attribution (
@@ -939,14 +954,29 @@ def _add_workdays(d, n):
     return d
 
 
+async def _log_status_change(conn, source, ext_id, old, new, is_new=False):
+    """История статусов: пишет строку при появлении заказа и при каждой смене статуса из магазина/маркетплейса.
+    Отдельная таблица; любая ошибка тут не мешает синку."""
+    try:
+        if is_new or (old or "") != (new or ""):
+            await conn.execute(
+                "INSERT INTO order_status_history (source, external_id, old_status, new_status, via) VALUES ($1,$2,$3,$4,'sync')",
+                source, str(ext_id), None if is_new else (old or ""), new or "")
+    except Exception as e:
+        print(f"[status-history] {source}/{ext_id}: {e}")
+
+
 async def _save_order(conn, source: str, order_data: dict):
     """Сохранить/обновить заказ в unified таблице orders."""
     ext_id = str(order_data["external_id"])
 
-    existing = await conn.fetchval(
-        "SELECT id FROM orders WHERE source=$1 AND external_id=$2",
+    _prev = await conn.fetchrow(
+        "SELECT id, status FROM orders WHERE source=$1 AND external_id=$2",
         source, ext_id
     )
+    existing = _prev["id"] if _prev else None
+    await _log_status_change(conn, source, ext_id, _prev["status"] if _prev else None,
+                             order_data.get("status", ""), is_new=not _prev)
 
     if existing:
         await conn.execute("""
@@ -4075,6 +4105,13 @@ async def set_order_status(request: Request):
         return JSONResponse({"ok": False, "error": err}, status_code=502)
     async with pool.acquire() as conn:
         await conn.execute("UPDATE orders SET status=$1, updated_at=NOW() WHERE id=$2", status, order_id)
+        try:
+            await conn.execute(
+                "INSERT INTO order_status_history (source, external_id, old_status, new_status, via, user_email) "
+                "VALUES ($1,$2,$3,$4,'panel',$5)", row["source"], row["external_id"], row["status"] or "", status,
+                (user or {}).get("email") if isinstance(user, dict) else getattr(user, "email", None))
+        except Exception as e:
+            print(f"[status-history] panel: {e}")
         await log_action(conn, user, "status", [order_id], old_value=row["status"] or "",
                          new_value=status, label=await _order_label(conn, order_id))
     return JSONResponse({"ok": True, "status": status})
