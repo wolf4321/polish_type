@@ -5454,6 +5454,23 @@ async def admin_status_study_get(request: Request, part: int = Query(-1), size: 
     return PlainTextResponse("\n".join(chunk))
 
 
+@app.post("/admin/status-study/push")
+async def admin_status_study_push(request: Request):
+    """Положить результат исследования в приватный репозиторий бэкапов (studies/…txt.gz) — для анализа."""
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "manage_users"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
+    if _STUDY["state"] != "done":
+        return JSONResponse({"error": "not done", "state": _STUDY["state"]}, status_code=400)
+    import gzip as _gz
+    import backup as _bk
+    data = _gz.compress("\n".join(_STUDY["lines"]).encode("utf-8"))
+    path = "studies/status-study-%s.txt.gz" % datetime.now().strftime("%Y%m%d-%H%M")
+    async with _bk._session() as session:
+        await _bk._gh_put(session, path, data, "status study")
+    return JSONResponse({"ok": True, "path": path, "bytes": len(data)})
+
+
 @app.get("/admin/erli/raw")
 async def admin_erli_raw(request: Request, id: str = Query(...)):
     """Сырой заказ Erli + наш прогноз доставки — для сверки с панелью Erli."""
