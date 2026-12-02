@@ -222,8 +222,8 @@ EKOMAT.extend({
       ch_social:'FB/IG bez reklamy',ch_email:'E-mail',ch_referral:'Inne strony',ch_direct:'Wejście bezpośrednie',
       ch_other_paid:'Inna reklama',ch_shop_admin:'Dodane w adminie sklepu',ch_unknown:'Brak danych o źródle',
       ch_allegro:'Allegro',ch_erli:'Erli',ch_manual:'Ręczne (telefon / e-mail)',
-      roas_note:'ROAS Google — tylko zamówienia z kliknięcia w reklamę Google. ROAS sklepu — cała sprzedaż sklepu / wydatki.',
-      no_src:'brak danych',no_src_tip:'Sklep nie zapisywał źródła zamówień. Tracker działa od 02.12.2026 — nowe zamówienia będą miały źródło.'},
+      roas_note:'ROAS Google — tylko zamówienia z kliknięcia w reklamę Google. ROAS sklepu — cała sprzedaż sklepu / wydatki. * — niepełne dane (zamówienia sprzed trackera bez źródła).',
+      no_src:'brak danych',partial_tip:'Niepełne: {p}% zamówień sklepu bez źródła (sprzed trackera). Wybierz okres od 02.12.2026.',no_src_tip:'Sklep nie zapisywał źródła zamówień. Tracker działa od 02.12.2026 — nowe zamówienia będą miały źródło.'},
   ru:{nav_dash:'Панель',nav_orders:'Заказы',nav_users:'Пользователи',nav_products:'Каталог',nav_assistant:'Помощник',logout:'Выйти',
       dashboard:'Панель',subtitle:'Продажи по всем каналам',all_sources:'Все источники',
       src_manual:'Вручную',apply:'Применить',loading:'Загрузка...',
@@ -247,8 +247,8 @@ EKOMAT.extend({
       ch_social:'FB/IG без рекламы',ch_email:'E-mail',ch_referral:'Другие сайты',ch_direct:'Прямой заход',
       ch_other_paid:'Другая реклама',ch_shop_admin:'Создан в админке магазина',ch_unknown:'Нет данных об источнике',
       ch_allegro:'Allegro',ch_erli:'Erli',ch_manual:'Вручную (телефон / почта)',
-      roas_note:'ROAS Google — только заказы после клика по рекламе Google. ROAS магазина — все продажи магазина / расход.',
-      no_src:'нет данных',no_src_tip:'Магазин не сохранял источник заказов. Трекер работает с 02.12.2026 — у новых заказов источник будет.'}
+      roas_note:'ROAS Google — только заказы после клика по рекламе Google. ROAS магазина — все продажи магазина / расход. * — неполные данные (заказы до трекера без источника).',
+      no_src:'нет данных',partial_tip:'Неполные: у {p}% заказов магазина нет источника (до трекера). Смотри период с 02.12.2026.',no_src_tip:'Магазин не сохранял источник заказов. Трекер работает с 02.12.2026 — у новых заказов источник будет.'}
 });
 
 var T = function(k){ return EKOMAT.t(k); };
@@ -512,7 +512,9 @@ function renderAds(ads, coverage){
       + (blind ? nd + nd + nd + nd :
         '<td class="r num" style="font-weight:600;">' + fmt(a.google_orders) + '</td>'
       + '<td class="r num">' + money0(a.google_revenue) + '</td>'
-      + roasCell(a.google_roas)
+      + ((unk[a.shop] || 0) >= 0.2
+          ? '<td class="r num" style="color:var(--faint);" title="' + T('partial_tip').replace('{p}', Math.round(unk[a.shop]*100)) + '">' + (a.google_roas !== null ? a.google_roas.toFixed(2) : '—') + ' *</td>'
+          : roasCell(a.google_roas))
       + '<td class="r num" style="color:var(--muted);">' + money0(a.google_cpa) + '</td>')
       + '<td class="r num">' + fmt(a.shop_orders) + ' · ' + money0(a.shop_revenue) + '</td>'
       + roasCell(a.shop_roas) + '</tr>';
