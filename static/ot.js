@@ -26,7 +26,10 @@
   var cs = document.currentScript || document.querySelector('script[src*="/static/ot.js"]');
   var PANEL = 'https://ekomat.bd-subbota.info';
   var ADSHUB = 'https://ads.bd-subbota.info';
-  var ADS_PROJECT = (cs && cs.getAttribute('data-adshub')) || (window.EKOMAT_OT && window.EKOMAT_OT.adshub) || '';
+  // GTM при вставке тега срезает data-атрибуты — поэтому проект Субботы по умолчанию берём по домену.
+  var BY_HOST = { 'oteko.pl': 'ekomat-oteko', 'dobraszklarnia.pl': 'ekomat-dobraszklarnia', 'cieplarnia.pl': 'ekomat-cieplarnia' };
+  var ADS_PROJECT = (cs && cs.getAttribute('data-adshub')) || (window.EKOMAT_OT && window.EKOMAT_OT.adshub) ||
+                    BY_HOST[location.hostname.replace(/^www\./, '')] || '';
   var DAYS = 90;
   var KEYS = ['gclid', 'gbraid', 'wbraid', 'fbclid', 'msclkid', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
 
