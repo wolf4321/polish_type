@@ -4712,6 +4712,8 @@ async def api_orders(
         #
         # Каждое слово ищется отдельно и должно найтись хотя бы в одном поле:
         # "kowalski szklarnia" найдёт Ковальского, заказавшего теплицу.
+        # Номер телефона в любом виде («+48 600 185 657», «0048600185657») — одним словом, как он хранится.
+        search = _PH_TOKEN.sub(lambda m: normalize_phone(m.group(0)).split(",")[0], search)
         terms = [t for t in search.strip().split() if t][:6]
 
         search_fields = [
