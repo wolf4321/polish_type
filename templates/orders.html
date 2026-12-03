@@ -3097,7 +3097,8 @@
 
     <!-- Modal: add manual order -->
     <div class="modal-overlay" id="add-modal">
-        <div class="modal">
+        <div class="modal" style="position:relative;">
+            <button type="button" class="modal-x" onclick="closeAddModal()" aria-label="Zamknij" title="Zamknij">&times;</button>
             <h3 id="modal-order-title" data-i18n="modal_add_order">Dodaj zamówienie ręcznie</h3>
             <div class="form-grid">
                 <div class="form-group" style="display:none;">
@@ -3184,23 +3185,8 @@
         </div>
     </div>
 <script>
-    /* Окно закрывается только если и нажатие, и отпускание мыши были на
-       подложке. Раньше хватало одного click по подложке, поэтому когда
-       выделяешь текст в поле и отпускаешь мышь чуть за краем окна, оно
-       считало это кликом по фону и закрывалось — весь заказ пропадал. */
-    (function(){
-        var ov = document.getElementById('add-modal');
-        if (!ov) return;
-        var pressedOnOverlay = false;
-        ov.addEventListener('mousedown', function(e){
-            pressedOnOverlay = (e.target === ov);
-        });
-        ov.addEventListener('mouseup', function(e){
-            var hit = pressedOnOverlay && e.target === ov;
-            pressedOnOverlay = false;
-            if (hit) closeAddModal();
-        });
-    })();
+    /* Окно ручного заказа не закрывается кликом мимо — только крестиком или кнопкой «Anuluj»,
+       чтобы случайный клик не выбрасывал заполненный заказ. */
 </script>
 <script src="/static/help.js" defer></script>
 <script src="/static/assistant.js" defer></script>
