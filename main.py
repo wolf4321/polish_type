@@ -726,6 +726,34 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             print(f"[startup] pay_suffix_fix не удался: {e}")
 
+        # Телефоны в один формат (03.12.2026). Старые значения — в phone_backup_20261203 (на случай отката).
+        try:
+            done = await conn.fetchval(
+                "SELECT value FROM app_settings WHERE key='migration:phone_norm_v1'")
+            if not done:
+                await conn.execute("""CREATE TABLE IF NOT EXISTS phone_backup_20261203 (
+                    tbl VARCHAR(20), row_id INTEGER, old_phone VARCHAR(100), PRIMARY KEY (tbl, row_id))""")
+                n_o = n_c = 0
+                for tbl, col in (("orders", "customer_phone"), ("customers", "phone")):
+                    rows = await conn.fetch(f"SELECT id, {col} AS ph FROM {tbl} WHERE COALESCE({col}, '') <> ''")
+                    ch = [(r["id"], r["ph"], normalize_phone(r["ph"])) for r in rows]
+                    ch = [c for c in ch if c[2] != c[1]]
+                    if ch:
+                        await conn.executemany(
+                            "INSERT INTO phone_backup_20261203 (tbl, row_id, old_phone) VALUES ($1,$2,$3) "
+                            "ON CONFLICT DO NOTHING", [(tbl, c[0], c[1][:100]) for c in ch])
+                        await conn.executemany(f"UPDATE {tbl} SET {col}=$2 WHERE id=$1", [(c[0], c[2]) for c in ch])
+                    if tbl == "orders":
+                        n_o = len(ch)
+                    else:
+                        n_c = len(ch)
+                await conn.execute(
+                    "INSERT INTO app_settings (key, value, updated_at) VALUES "
+                    "('migration:phone_norm_v1', $1, NOW()) ON CONFLICT (key) DO NOTHING", f"orders={n_o} customers={n_c}")
+                print(f"[startup] телефоны в один формат: orders={n_o} customers={n_c}")
+        except Exception as e:
+            print(f"[startup] phone_norm не удался: {e}")
+
         # Разовая выдача новых прав при переезде со старой версии:
         # всем, кто работает с заказами, — каталог и обучение помощника.
         # Флаг в app_settings, чтобы потом админ мог эти права снять.
@@ -954,6 +982,53 @@ def _add_workdays(d, n):
     return d
 
 
+
+# ===== Телефон в одном формате =====
+# Польские номера — 9 цифр без кода и пробелов (600185657). Иностранные — +код и цифры (+491701234567).
+# Несколько номеров в поле — через запятую. Нераспознанное оставляем как есть.
+_PH_TOKEN = re.compile(r"\+?\d[\d\s\-./]{5,}\d")
+
+
+def _norm_one_phone(raw: str, plus: bool) -> list:
+    d = re.sub(r"\D", "", raw)
+    if d.startswith("00"):
+        d, plus = d[2:], True
+    if not d:
+        return []
+    if len(d) == 18:                      # два польских номера подряд
+        return [d[:9], d[9:]]
+    if len(d) == 22 and d.startswith("48") and d[11:13] == "48":
+        return [d[2:11], d[13:]]
+    if len(d) == 11 and d.startswith("48"):
+        return [d[2:]]
+    if len(d) == 10 and d.startswith("0") and not plus:
+        return [d[1:]]
+    if len(d) == 9 and not plus:
+        return [d]
+    if plus or len(d) > 9:
+        return ["+" + d]
+    return [d]
+
+
+def normalize_phone(value) -> str:
+    s = str(value or "").strip()
+    if not s:
+        return ""
+    s2 = re.sub(r"\((\+?\d{1,4})\)", r"\1", s)          # (+48) 600… / (48)600…
+    out = []
+    for m in _PH_TOKEN.finditer(s2):
+        tok = m.group(0)
+        # «600 185 657 / 515 431 421» и «600185657/515431421» — разные номера
+        parts = re.split(r"\s*/\s*", tok) if re.search(r"\d{6,}\s*/\s*\+?\d{6,}", tok) else [tok]
+        for part in parts:
+            for n in _norm_one_phone(part, part.strip().startswith("+")):
+                if n not in out:
+                    out.append(n)
+    if not out:
+        return s[:50]
+    return ", ".join(out)[:50]
+
+
 async def _log_status_change(conn, source, ext_id, old, new, is_new=False):
     """История статусов: пишет строку при появлении заказа и при каждой смене статуса из магазина/маркетплейса.
     Отдельная таблица; любая ошибка тут не мешает синку."""
@@ -970,6 +1045,8 @@ async def _save_order(conn, source: str, order_data: dict):
     """Сохранить/обновить заказ в unified таблице orders."""
     ext_id = str(order_data["external_id"])
 
+    if "customer_phone" in order_data:
+        order_data["customer_phone"] = normalize_phone(order_data.get("customer_phone"))
     _prev = await conn.fetchrow(
         "SELECT id, status FROM orders WHERE source=$1 AND external_id=$2",
         source, ext_id
@@ -3637,7 +3714,7 @@ async def add_manual_order(request: Request):
         "status": body.get("status", "") if "status" in body else "",
         "customer_name": body.get("customer_name", ""),
         "customer_email": body.get("customer_email", ""),
-        "customer_phone": body.get("customer_phone", ""),
+        "customer_phone": normalize_phone(body.get("customer_phone", "")),
         "customer_city": body.get("customer_city", ""),
         "customer_zip": "",
         "customer_address": body.get("customer_address", ""),
@@ -3798,7 +3875,7 @@ async def edit_manual_order(order_id: int, request: Request):
         """,
             body.get("status", "") if "status" in body else "",
             body.get("customer_name", ""),
-            body.get("customer_phone", ""),
+            normalize_phone(body.get("customer_phone", "")),
             body.get("customer_city", ""),
             body.get("customer_address", ""),
             total,
@@ -4654,6 +4731,10 @@ async def api_orders(
             # Телефон в базе лежит в разном виде (+48, пробелы, дефисы).
             # Если слово похоже на номер, сверяем только цифры.
             digits = "".join(ch for ch in term if ch.isdigit())
+            if digits.startswith("0048") and len(digits) == 13:
+                digits = digits[4:]
+            elif digits.startswith("48") and len(digits) == 11:
+                digits = digits[2:]
             if len(digits) >= 5:
                 params.append("%" + digits + "%")
                 parts.append(
