@@ -4713,7 +4713,14 @@ async def api_orders(
         # Каждое слово ищется отдельно и должно найтись хотя бы в одном поле:
         # "kowalski szklarnia" найдёт Ковальского, заказавшего теплицу.
         # Номер телефона в любом виде («+48 600 185 657», «0048600185657») — одним словом, как он хранится.
-        search = _PH_TOKEN.sub(lambda m: normalize_phone(m.group(0)).split(",")[0], search)
+        # Чистые цифры (NIP, номер заказа) не трогаем — только записи с +, пробелами, дефисами или кодом 48.
+        def _ph_q(m):
+            t = m.group(0)
+            dg = re.sub(r"\D", "", t)
+            if t.startswith("+") or re.search(r"[\s\-./]", t) or (dg.startswith(("48", "0048")) and len(dg) in (11, 13)):
+                return normalize_phone(t).split(",")[0]
+            return t
+        search = _PH_TOKEN.sub(_ph_q, search)
         terms = [t for t in search.strip().split() if t][:6]
 
         search_fields = [
