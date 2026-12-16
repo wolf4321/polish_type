@@ -218,9 +218,28 @@ def find_sources(t: str) -> list:
     return out
 
 
+DATE_RE = re.compile(r"\b(\d{1,2})[./](\d{1,2})(?:[./](\d{4}|\d{2}))?\b")
+
+
 def find_period(t: str):
     """Возвращает (date_from, date_to, подпись PL, подпись RU) или None."""
     today = datetime.now(TZ).date()
+    ds = []
+    for m in DATE_RE.finditer(t):
+        try:
+            y = int(m.group(3)) if m.group(3) else today.year
+            if y < 100:
+                y += 2000
+            d = date(y, int(m.group(2)), int(m.group(1)))
+            if not m.group(3) and d > today:
+                d = d.replace(year=d.year - 1)
+            ds.append(d)
+        except ValueError:
+            pass
+    if ds:
+        a, b = min(ds), max(ds)
+        lab = a.strftime("%d.%m.%Y") if a == b else f"{a.strftime('%d.%m.%Y')}–{b.strftime('%d.%m.%Y')}"
+        return a, b, lab, lab
     m = re.search(r"(\d+)\s*(dni|dnia|дн|день|дня|дней)", t)
     if m:
         n = max(1, min(366, int(m.group(1))))
@@ -263,7 +282,8 @@ def find_numbers(t: str):
     """(номер заказа, телефон) из текста."""
     order_no, phone = None, None
     # размеры вида 3x6, 2100x6000, 10mm и периоды «7 dni» номерами не считаем
-    clean = re.sub(r"\d+(?:[.,]\d+)?\s*x\s*\d+|\d+\s*mm\b|\d+\s*(?:dni|dnia|дн\w*|день)", " ", t)
+    clean = DATE_RE.sub(" ", t)
+    clean = re.sub(r"\d+(?:[.,]\d+)?\s*x\s*\d+|\d+\s*mm\b|\d+\s*(?:dni|dnia|дн\w*|день)", " ", clean)
     for raw in re.findall(r"#?\+?\d[\d -]*\d|#?\d+", clean):
         d = re.sub(r"\D", "", raw)
         if len(d) >= 9 and not raw.startswith("#") and not re.fullmatch(r"590\d{10}", d):
@@ -464,8 +484,13 @@ def source_conditions(user, params: list) -> list:
     return conds
 
 
-def base_where(user, sources=None, period=None):
+INVALID_RE = "(cancel|anul|refund|fail|zwrot|zwroc|zwróc|returned|trash|payment_error|odrzuc)"
+
+
+def base_where(user, sources=None, period=None, valid=False):
     params, conds = [], ["COALESCE(status,'') NOT IN ('trash')"]
+    if valid:
+        conds.append(f"NOT (lower(COALESCE(status,'')) ~ '{INVALID_RE}')")
     conds += source_conditions(user, params)
     if sources:
         params.append(sources)
@@ -586,6 +611,30 @@ async def answer(user, question: str, ui_lang: str = "pl") -> dict:
                           "Привет! Спрашивай про заказы, товары, вес или доставку. Напиши «что умеешь» — покажу примеры."), "intent": "greet"}
     if re.fullmatch(r"(dzieki|dziekuje|dzięki|thx|thanks|спасибо|спс|благодарю)[!. ]*", t):
         return {"text": L(ru, "Proszę! 🙂", "Пожалуйста! 🙂"), "intent": "greet"}
+    skey = find_status(t)
+    if skey and (re.search(INVALID_RE, skey) or re.search(r"статус|status", t)) \
+            and (META_RE.search(t) or COUNT_RE.search(t) or find_period(t)):
+        sources = find_sources(t)
+        period = find_period(t) or find_period("dzis")
+        plabel = period[3] if ru else period[2]
+        spl, srs = STATUS_INFO[skey][0], STATUS_INFO[skey][1]
+        pool = await _pool()
+        async with pool.acquire() as conn:
+            where, params = base_where(user, sources, period)
+            cond = status_cond(skey, params)
+            n = await conn.fetchval(f"SELECT COUNT(*) FROM orders WHERE {where} AND {cond}", *params)
+            rows = await conn.fetch(f"SELECT * FROM orders WHERE {where} AND {cond} "
+                                    f"ORDER BY COALESCE(external_created, created_at) DESC LIMIT 8", *params)
+        orders = [order_line(o, ru, can_prices, can_phones, status_pl) for o in rows]
+        if META_RE.search(t) and re.search(INVALID_RE, skey):
+            txt = L(ru, f"Nie. Anulowane, zwroty i nieudane płatności nie wchodzą do liczby zamówień ani do kwoty — "
+                        f"podsumowanie pokazuje je osobną linią. „{spl}” — {plabel}: {n}.",
+                    f"Нет. Отменённые, возвраты и неудачные оплаты не входят в число заказов и сумму — "
+                    f"в сводке они идут отдельной строкой. «{srs}» — {plabel}: {n}.")
+            return {"text": txt, "orders": orders, "intent": "status_meta"}
+        src = (", " + ", ".join(SOURCE_NAME.get(x, x) for x in sources)) if sources else ""
+        txt = L(ru, f"„{spl}” — {plabel}{src}: {pz(n)}.", f"«{srs}» — {plabel}{src}: {rz(n)}.")
+        return {"text": txt, "orders": orders, "intent": "count_status"}
     st = explain_status(t, ru)
     if st:
         return {"text": st, "intent": "status_explain"}
@@ -624,7 +673,7 @@ async def answer(user, question: str, ui_lang: str = "pl") -> dict:
         if intent in ("count_orders", "revenue", "avg_check", "summary", "by_source", "by_status"):
             if not period:
                 period = find_period("dzis") if intent == "summary" else find_period("tydzien")
-            where, params = base_where(user, sources, period)
+            where, params = base_where(user, sources, period, valid=intent != "by_status")
             plabel = period[3] if ru else period[2]
             src_label = ", ".join(SOURCE_NAME.get(s, s) for s in sources) if sources else L(ru, "wszystkie sklepy", "все магазины")
             if intent == "by_source":
@@ -634,7 +683,7 @@ async def answer(user, question: str, ui_lang: str = "pl") -> dict:
                          for r in rows] or [L(ru, "Brak zamówień.", "Заказов нет.")]
                 return {"text": L(ru, f"Zamówienia wg sklepów ({plabel}):", f"Заказы по магазинам ({plabel}):") + "\n" + "\n".join(lines), "intent": intent}
             if intent == "by_status":
-                rows = await conn.fetch(f"SELECT status, COUNT(*) n FROM orders WHERE {where} GROUP BY status ORDER BY n DESC", *params)
+                rows = await conn.fetch(f"SELECT lower(COALESCE(status,'')) status, COUNT(*) n FROM orders WHERE {where} GROUP BY 1 ORDER BY n DESC", *params)
                 lines = [f"• {status_pl(r['status'])}: {r['n']}" for r in rows] or [L(ru, "Brak zamówień.", "Заказов нет.")]
                 return {"text": L(ru, f"Statusy ({plabel}, {src_label}):", f"Статусы ({plabel}, {src_label}):") + "\n" + "\n".join(lines), "intent": intent}
             r = await conn.fetchrow(f"SELECT COUNT(*) n, COALESCE(SUM(total),0) s, COALESCE(SUM(weight_kg),0) w FROM orders WHERE {where}", *params)
@@ -666,6 +715,9 @@ async def answer(user, question: str, ui_lang: str = "pl") -> dict:
                 lines.append(L(ru, f"• waga (gdzie znana): {kg(r['w'])}", f"• вес (где известен): {kg(r['w'])}"))
             if by:
                 lines.append("• " + ", ".join(f"{SOURCE_NAME.get(b['source'], b['source'])} {b['n']}" for b in by))
+            wa, pa = base_where(user, sources, period)
+            bad = await conn.fetchval(f"SELECT COUNT(*) FROM orders WHERE {wa} AND lower(COALESCE(status,'')) ~ '{INVALID_RE}'", *pa)
+            lines.append(L(ru, f"• anulowane / zwroty (nie liczone wyżej): {bad}", f"• отменено / возвраты (не входят выше): {bad}"))
             lines.append(L(ru, f"• niewyeksportowane (30 dni): {ne}", f"• не выгружено (30 дней): {ne}"))
             lines.append(L(ru, f"• pilne do zrobienia: {pr}", f"• срочных в работе: {pr}"))
             return {"text": "\n".join(lines), "intent": intent}
@@ -746,7 +798,7 @@ async def answer(user, question: str, ui_lang: str = "pl") -> dict:
             return {"text": "\n".join(lines) + more, "intent": intent}
 
         if intent == "top_products":
-            where, params = base_where(user, sources, period or find_period("miesiac"))
+            where, params = base_where(user, sources, period or find_period("miesiac"), valid=True)
             plabel = (period or find_period("miesiac"))[3 if ru else 2]
             rows = await conn.fetch(f"""
                 SELECT COALESCE(it->>'full_name', it->>'name') AS name,
@@ -957,6 +1009,28 @@ STATUS_ALIASES = {
     "on-hold": ["wstrzyman", "на удержании", "приостановлен"],
     "failed": ["nieudane", "ошибка оплаты", "не прошла оплата"],
 }
+
+
+STATUS_SQL = {"cancelled": "(cancel|anul)", "refunded": "(refund|zwrot|zwroc|zwróc|returned)",
+              "failed": "(fail|payment_error)", "payment_error": "(fail|payment_error)"}
+COUNT_RE = re.compile(r"\b(ile|policz|liczb\w*)\b|сколько|посчита|подсчита|количеств")
+META_RE = re.compile(r"считаешь|считает|учитыва|включа|входят|входит|liczysz|liczy |uwzgled|wlicza|wliczon")
+
+
+def find_status(t: str):
+    """Ключ статуса из текста («отменён», «anulowane», …) или None."""
+    best = None
+    for key, (pl, rs, _, _) in STATUS_INFO.items():
+        for label in (pl, rs, key.replace("_", " "), *STATUS_ALIASES.get(key, [])):
+            n = norm(label)
+            if n and n in t and (not best or len(n) > best[0]):
+                best = (len(n), key)
+    return best[1] if best else None
+
+
+def status_cond(key: str, params: list) -> str:
+    params.append(STATUS_SQL.get(key, "^" + re.escape(key) + "$"))
+    return f"lower(COALESCE(status,'')) ~ ${len(params)}"
 
 
 def explain_status(t: str, ru: bool):
