@@ -6,6 +6,7 @@ Sessions stored in DB (survive restarts).
 """
 
 import os
+import time
 import hashlib
 import hmac
 import secrets
@@ -330,9 +331,52 @@ async def login_page(request: Request):
     return templates.TemplateResponse(request=request, name="login.html", context={"error": None})
 
 
+# Защита от перебора паролей: после LOGIN_MAX_FAILS неудач за 15 минут
+# вход для этого email или IP блокируется на 15 минут. Хранится в памяти —
+# после перезапуска счётчики обнуляются, этого достаточно.
+LOGIN_MAX_FAILS = int(os.getenv("LOGIN_MAX_FAILS", "10") or 10)
+LOGIN_WINDOW = 15 * 60
+_login_fails = {}  # ключ -> [время неудачи, ...]
+
+
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "?"
+
+
+def _login_blocked(*keys) -> bool:
+    now = time.time()
+    for k in keys:
+        lst = [t for t in _login_fails.get(k, []) if now - t < LOGIN_WINDOW]
+        _login_fails[k] = lst
+        # Для IP порог выше: весь офис может сидеть за одним адресом
+        limit = LOGIN_MAX_FAILS * 3 if k.startswith("ip:") else LOGIN_MAX_FAILS
+        if len(lst) >= limit:
+            return True
+    return False
+
+
+def _login_fail(*keys):
+    now = time.time()
+    for k in keys:
+        _login_fails.setdefault(k, []).append(now)
+    if len(_login_fails) > 5000:  # не даём словарю разрастись
+        for k in list(_login_fails)[:1000]:
+            _login_fails.pop(k, None)
+
+
 @auth_router.post("/login")
 async def login_post(request: Request, email: str = Form(...), password: str = Form(...)):
     email = email.strip().lower()
+    keys = ("e:" + email, "ip:" + _client_ip(request))
+    if _login_blocked(*keys):
+        print(f"[auth] вход заблокирован на 15 минут: {keys[1]}")
+        return templates.TemplateResponse(
+            request=request, name="login.html", status_code=429,
+            context={"error": "Zbyt wiele nieudanych prób. Spróbuj ponownie za 15 minut."},
+        )
     pool = await _get_pool()
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
@@ -340,6 +384,7 @@ async def login_post(request: Request, email: str = Form(...), password: str = F
             email,
         )
         if not row or not _verify_pw(password, row["pw_hash"]):
+            _login_fail(*keys)
             return templates.TemplateResponse(
                 request=request, name="login.html",
                 context={"error": "Nieprawidłowy email lub hasło"},

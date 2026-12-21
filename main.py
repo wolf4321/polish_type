@@ -43,12 +43,22 @@ from backup import (backup_router, configure_backup, scheduled_backup,
 from mcp_server import mcp_router, configure_mcp
 import catalog
 import assistant
+import sync_alerts
 
 
 # ============================================================
 # Конфигурация
 # ============================================================
 TZ = ZoneInfo("Europe/Warsaw")
+DEBUG_LOGS = os.getenv("DEBUG_LOGS", "").strip().lower() in ("1", "true", "yes")
+
+
+def _dbg(msg: str):
+    """Подробные логи (NIP по каждому заказу и т.п.) — только при DEBUG_LOGS=true."""
+    if DEBUG_LOGS:
+        print(msg)
+
+
 DSN = lambda: os.getenv("DB_CONNECT") or os.getenv("DATABASE_URL") or os.getenv("DATABASE_PRIVATE_URL")
 
 
@@ -821,6 +831,8 @@ async def lifespan(app: FastAPI):
                 await sync_erli(full=True)
             print("[daily-full-sync] Daily full resync complete.")
         scheduler.add_job(daily_full_sync, CronTrigger(hour=3, minute=0), id="daily_full_sync", replace_existing=True)
+        # Проверка здоровья синка: через 7 минут после каждого запуска синка
+        scheduler.add_job(sync_alerts.check_and_alert, CronTrigger(minute="7,22,37,52"), id="sync_alert", replace_existing=True)
         scheduler.start()
         allegro_names = [a["name"] for a in ALLEGRO_ACCOUNTS]
         erli_names = [a["name"] for a in ERLI_ACCOUNTS]
@@ -1409,7 +1421,7 @@ def _parse_woo_order(woo: dict, unit_price: bool = False) -> dict:
         bval = billing.get(bkey)
         if _is_valid_nip(str(bval or "")):
             invoice_nip = str(bval).strip()
-            print(f"[woo-nip] order {woo_id}: found in billing.{bkey} = {invoice_nip}")
+            _dbg(f"[woo-nip] order {woo_id}: found in billing.{bkey} = {invoice_nip}")
             break
     # 2) Search meta_data: specifically _billing_nip / billing_nip (the actual NIP value)
     if not invoice_nip:
@@ -1418,7 +1430,7 @@ def _parse_woo_order(woo: dict, unit_price: bool = False) -> dict:
             val = str(m.get("value") or "").strip()
             if key in ("_billing_nip", "billing_nip", "_nip", "nip") and _is_valid_nip(val):
                 invoice_nip = val
-                print(f"[woo-nip] order {woo_id}: found in meta '{key}' = {invoice_nip}")
+                _dbg(f"[woo-nip] order {woo_id}: found in meta '{key}' = {invoice_nip}")
                 break
     # 3) If still nothing, try vat_number keys
     if not invoice_nip:
@@ -1427,7 +1439,7 @@ def _parse_woo_order(woo: dict, unit_price: bool = False) -> dict:
             val = str(m.get("value") or "").strip()
             if key in ("_vat_number", "vat_number", "_tax_id", "tax_id") and _is_valid_nip(val):
                 invoice_nip = val
-                print(f"[woo-nip] order {woo_id}: found in meta '{key}' = {invoice_nip}")
+                _dbg(f"[woo-nip] order {woo_id}: found in meta '{key}' = {invoice_nip}")
                 break
     # UTM / order attribution — WooCommerce 8.5+ stores this in meta_data
     utm_source = ""
@@ -1840,13 +1852,13 @@ def _parse_presta_order(order: dict, customer: dict, address: dict) -> dict:
     # Debug logging
     order_id = order.get("id", "?")
     if invoice_nip:
-        print(f"[presta-nip] order {order_id}: NIP={invoice_nip}")
+        _dbg(f"[presta-nip] order {order_id}: NIP={invoice_nip}")
     else:
         # Log available address/customer fields for debug
         addr_nip_fields = {k: address.get(k) for k in ("vat_number", "dni", "company", "nip") if address.get(k) and str(address.get(k)).strip() and str(address.get(k)).strip() != "0"}
         cust_nip_fields = {k: customer.get(k) for k in ("vat_number", "dni", "siret", "company") if customer.get(k) and str(customer.get(k)).strip() and str(customer.get(k)).strip() != "0"}
         if addr_nip_fields or cust_nip_fields:
-            print(f"[presta-nip] order {order_id}: addr={addr_nip_fields}, cust={cust_nip_fields}")
+            _dbg(f"[presta-nip] order {order_id}: addr={addr_nip_fields}, cust={cust_nip_fields}")
 
     return {
         "external_id": str(order.get("id", "")),
@@ -2300,7 +2312,7 @@ def _parse_allegro_order(form: dict, seller_name: str = "drogatrade") -> dict:
                     invoice_nip = id_obj["value"]
                     break
     if invoice_nip:
-        print(f"[allegro-nip] order {form_id}: NIP={invoice_nip}")
+        _dbg(f"[allegro-nip] order {form_id}: NIP={invoice_nip}")
     nip_label = f"NIP: {invoice_nip}" if invoice_nip else ""
     customer_comment = msg_to_seller
     if nip_label:
@@ -5264,6 +5276,11 @@ async def api_leads(
 
 @app.api_route("/api/webhook/lead", methods=["GET", "POST"])
 async def webhook_lead(request: Request):
+    # Не используется (лидов в базе нет). Без LEAD_WEBHOOK_TOKEN вход закрыт,
+    # иначе любой может засыпать базу мусором.
+    tok = os.getenv("LEAD_WEBHOOK_TOKEN", "").strip()
+    if not tok or not hmac.compare_digest(request.query_params.get("token", ""), tok):
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
     data = {}
     data.update(dict(request.query_params))
     raw = await request.body()
@@ -5300,12 +5317,17 @@ async def webhook_lead(request: Request):
         """, name, phone, email, utm_source, utm_medium,
              utm_campaign, utm_term, gclid, landing)
 
-    print(f"[webhook] new lead #{lead_id}: {phone or email}")
+    print(f"[webhook] new lead #{lead_id}")
     return JSONResponse({"ok": True, "lead_id": lead_id})
 
 
 @app.api_route("/api/webhook/call", methods=["GET", "POST"])
 async def webhook_call(request: Request):
+    # Не используется (лидов в базе нет). Без LEAD_WEBHOOK_TOKEN вход закрыт,
+    # иначе любой может засыпать базу мусором.
+    tok = os.getenv("LEAD_WEBHOOK_TOKEN", "").strip()
+    if not tok or not hmac.compare_digest(request.query_params.get("token", ""), tok):
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
     raw = await request.body()
     data = dict(request.query_params)
     if raw:
@@ -6068,3 +6090,8 @@ print("[startup] MCP: %s" % ("включён на /mcp/<token>" if os.getenv("MC
 # Помощник: зависимости из main (журнал действий, подписи заказов, статусы)
 assistant.configure(get_pool=get_db_pool, log_action=log_action,
                     order_label=_order_label, status_pl=_status_pl)
+
+
+# Здоровье синка: плашка в панели + Telegram (TG_ALERT_BOT_TOKEN / TG_ALERT_CHAT_ID)
+sync_alerts.configure(get_pool=get_db_pool, get_current_user=get_current_user, has_perm=has_perm)
+app.include_router(sync_alerts.router)

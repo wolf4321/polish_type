@@ -1050,6 +1050,8 @@
             // Dynamic text
             more_items: 'jeszcze...',
             no_sync: 'Brak synchronizacji',
+            sync_broken: 'Synchronizacja nie działa',
+            sync_last_ok: 'ostatnio OK',
             syncing: 'Synchronizacja...',
             stores_label: 'sklepy',
             // Other
@@ -1285,6 +1287,8 @@
             // Dynamic text
             more_items: 'ещё...',
             no_sync: 'Нет синхронизации',
+            sync_broken: 'Синхронизация не работает',
+            sync_last_ok: 'последний успешный',
             syncing: 'Синхронизация...',
             stores_label: 'магазины',
             // Other
@@ -2063,7 +2067,20 @@
                 html += ' ' + dt + '</span>  ';
             });
             el.innerHTML = html;
+            loadSyncHealth(el);
         });
+    }
+
+    /* Красная плашка, если какой-то магазин не синкается дольше часа (видят только админы). */
+    function loadSyncHealth(el) {
+        fetch('/api/sync-health').then(function(r) { return r.json(); }).then(function(d) {
+            if (!d.failing || !d.failing.length) return;
+            var parts = d.failing.map(function(f) {
+                return esc(f.source) + " (" + t("sync_last_ok") + ": " + esc(f.last_ok) + ' UTC)';
+            });
+            el.innerHTML = '<span class="sync-error" style="font-weight:600">⚠ ' + t('sync_broken') + ': ' +
+                parts.join(', ') + '</span>  ' + el.innerHTML;
+        }).catch(function() {});
     }
 
     // --- Selection logic ---
