@@ -18,7 +18,6 @@ from main import (  # noqa: E402 — модуль подключается в к
     WOO_OTEKO_URL,
     WOO_SECRET,
     WOO_URL,
-    _allegro_get_token,
     _http_session,
     _woo_auth_header,
     aiohttp,
@@ -31,6 +30,7 @@ from main import (  # noqa: E402 — модуль подключается в к
     re,
     timedelta,
 )
+from allegro_sync import _allegro_get_token  # noqa: E402
 
 router = APIRouter()
 
