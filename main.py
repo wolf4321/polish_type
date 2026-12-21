@@ -406,7 +406,7 @@ async def lifespan(app: FastAPI):
     print(f"[startup] DSN present: {bool(dsn)}")
     if dsn:
         # Маскируем пароль для лога
-        safe = dsn[:30] + "..." if len(dsn) > 30 else dsn
+        safe = re.sub(r"//[^@/]*@", "//***@", dsn).split("?")[0]
         print(f"[startup] DSN starts with: {safe}")
     else:
         # Выводим все env vars с DB/DATABASE в имени для диагностики
@@ -2047,6 +2047,11 @@ async def _allegro_note(account_name: str, status: str, detail: str):
         pass
 
 
+def _mask_tokens(text: str) -> str:
+    """Убирает JWT и длинные токены из текста ошибки (он попадает в логи и sync_log)."""
+    return re.sub(r"eyJ[\w-]+\.[\w-]+(\.[\w-]*)?|[A-Za-z0-9_\-]{40,}", "***", str(text or ""))
+
+
 async def _allegro_get_token(session: aiohttp.ClientSession, account: dict) -> str:
     """Get a valid Allegro access token for a specific account, refreshing if needed."""
     global _allegro_tokens
@@ -2080,13 +2085,13 @@ async def _allegro_get_token(session: aiohttp.ClientSession, account: dict) -> s
             text = await resp.text()
             # Старый токен НЕ затираем: если сбой временный, следующая
             # попытка пройдёт по нему же.
-            await _allegro_note(name, "error", f"{resp.status}: {text[:200]}")
+            await _allegro_note(name, "error", f"{resp.status}: {_mask_tokens(text)[:200]}")
             if "invalid_grant" in text:
                 print("[allegro:%s] !!! ТОКЕН ОТВЕРГНУТ (invalid_grant). "
                       "Обычно это значит, что тем же refresh_token "
                       "воспользовался другой инстанс. Нужна переавторизация: "
                       "POST /admin/allegro/set-refresh-token" % name)
-            raise Exception(f"Allegro token refresh failed for '{name}' {resp.status}: {text[:300]}")
+            raise Exception(f"Allegro token refresh failed for '{name}' {resp.status}: {_mask_tokens(text)[:300]}")
         body = await resp.json()
 
     _allegro_tokens[name] = {
@@ -4233,6 +4238,9 @@ async def toggle_exported(request: Request):
 @app.post("/api/orders/mark-exported")
 async def mark_exported(request: Request):
     """Mark multiple orders as exported (called after XLSX export)."""
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "export"):
+        return JSONResponse({"ok": False, "error": "Access denied"}, status_code=403)
     body = await request.json()
     ids = body.get("ids", [])
     if not ids:
@@ -4244,6 +4252,7 @@ async def mark_exported(request: Request):
             "UPDATE orders SET exported=TRUE, exported_at=$1 WHERE id = ANY($2)",
             datetime.now(), int_ids,
         )
+        await log_action(conn, user, "export", int_ids, "", "mark-exported", f"{len(int_ids)} zam.")
     return JSONResponse({"ok": True, "marked": len(int_ids)})
 
 
@@ -5174,10 +5183,14 @@ async def export_orders(
 
 @app.get("/api/customers")
 async def api_customers(
+    request: Request,
     limit:  int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     search: str = Query(None),
 ):
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "manage_users"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
     pool = await get_db_pool()
     conditions = ["1=1"]
     params = []
@@ -5208,10 +5221,14 @@ async def api_customers(
 
 @app.get("/api/leads")
 async def api_leads(
+    request: Request,
     limit:  int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     status: str = Query(None),
 ):
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "manage_users"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
     pool = await get_db_pool()
     conditions = ["1=1"]
     params = []
@@ -5339,7 +5356,11 @@ async def _handle_woo_webhook(request: Request, source: str, secret: str, unit_p
     if not raw:
         return JSONResponse({"ok": False, "error": "empty body"}, status_code=400)
 
-    # Верификация подписи (если задан секрет)
+    # Без секрета webhook не принимаем: иначе кто угодно может прислать
+    # «заказ», и он попадёт в панель. Заказы всё равно приходят синком раз в 15 минут.
+    if not secret:
+        print(f"[webhook-woo:{source}] отклонён: не задан секрет webhook")
+        return JSONResponse({"ok": False, "error": "webhook secret not configured"}, status_code=403)
     if secret:
         signature = request.headers.get("X-WC-Webhook-Signature", "")
         expected = b64encode(
@@ -5693,7 +5714,9 @@ async def manual_sync(request: Request, source: str = Query(None), full: bool = 
 
 
 @app.get("/api/sync-log")
-async def api_sync_log(limit: int = Query(20)):
+async def api_sync_log(request: Request, limit: int = Query(20, ge=1, le=500)):
+    if not await get_current_user(request):
+        return JSONResponse({"error": "Not authenticated"}, status_code=401)
     pool = await get_db_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
