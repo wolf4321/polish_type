@@ -535,7 +535,6 @@
         {% if user and 'manage_users' in (user.permissions or '').split(',') %}<a href="/admin/users" data-i18n="nav_users">Użytkownicy</a>{% endif %}
     </div>
     <div class="nav-right">
-        <a href="/ui/classic?next=/classic/orders" class="ui-switch" data-i18n="old_ui" data-help="Przełącza na stary wygląd panelu. Dane są te same — wszystko, co zrobisz w jednej wersji, od razu widać w drugiej." style="font-size:12px;color:var(--muted);text-decoration:none;border:1px solid var(--line);padding:4px 10px;border-radius:8px;white-space:nowrap;">Stara wersja</a>
         <div class="seg">
             <button type="button" data-lang="pl" onclick="setLang('pl')">PL</button>
             <button type="button" data-lang="ru" onclick="setLang('ru')">RU</button>
