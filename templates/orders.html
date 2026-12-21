@@ -383,6 +383,7 @@
         .order-eta{display:block;font-size:10.5px;color:var(--muted);margin-top:3px;white-space:nowrap;font-style:normal;}
         .order-eta b{color:var(--ink);font-weight:600;}
         .order-eta.late b{color:#d63b3b;}
+        .order-dup{display:block;font-size:10.5px;color:#b45309;font-weight:600;margin-top:3px;white-space:nowrap;}
         .order-extid{font-size:10px;color:var(--faint);margin-top:2px;font-family:'IBM Plex Mono',monospace;}
 
         /* ——— тянем колонки ——— */
@@ -1051,6 +1052,8 @@
             more_items: 'jeszcze...',
             no_sync: 'Brak synchronizacji',
             sync_broken: 'Synchronizacja nie działa',
+            dup_badge: 'możliwy duplikat',
+            dup_title: 'Ten sam telefon i kwota w ciągu 48 h: ',
             sync_last_ok: 'ostatnio OK',
             syncing: 'Synchronizacja...',
             stores_label: 'sklepy',
@@ -1288,6 +1291,8 @@
             more_items: 'ещё...',
             no_sync: 'Нет синхронизации',
             sync_broken: 'Синхронизация не работает',
+            dup_badge: 'возможный дубль',
+            dup_title: 'Тот же телефон и сумма в пределах 48 ч: ',
             sync_last_ok: 'последний успешный',
             syncing: 'Синхронизация...',
             stores_label: 'магазины',
@@ -1756,6 +1761,7 @@
                 // только когда покупатель приходит ругаться.
                 var fvC = (o.invoice_type || '').toLowerCase();
                 if (fvC === 'company' || fvC === 'person') extra.push(invoiceBadge(o));
+                if (o.dup_with && o.dup_with.length) extra.push('<span class="order-dup" style="display:inline" title="' + esc(t('dup_title') + o.dup_with.join(', ')) + '">\u26a0 ' + t('dup_badge') + '</span>');
 
                 var noteTxt = (o.customer_comment || o.note || '');
                 noteTxt = ('' + noteTxt).replace(/\s+/g, ' ').trim();
@@ -1802,7 +1808,9 @@
                 + '<td onclick="toggleDetail(\'' + rowId + '\')">' + statusCell(o, '<span class="status-' + (o.status || '').replace(/ /g,'-') + '">' + statusLabel + '</span>') + '</td>'
                 + '<td style="font-size:11px;" onclick="toggleDetail(\'' + rowId + '\')">' + (o.payment_method || '—') + '</td>'
                 + '<td style="text-align:center;">' + fiscalHtml + '</td>'
-                + '<td class="phone-cell" onclick="toggleDetail(\'' + rowId + '\')">' + (o.customer_phone || '—') + '</td>'
+                + '<td class="phone-cell" onclick="toggleDetail(\'' + rowId + '\')">' + (o.customer_phone || '—')
+                + (o.dup_with && o.dup_with.length ? '<span class="order-dup" title="' + esc(t('dup_title') + o.dup_with.join(', ')) + '">⚠ ' + t('dup_badge') + '</span>' : '')
+                + '</td>'
                 + '<td class="address-cell" onclick="toggleDetail(\'' + rowId + '\')">' + addrHtml + '</td>'
                 + '<td class="comment-cell" onclick="event.stopPropagation()"><span class="editable-comment" data-id="' + orderId + '" onclick="editComment(this)" title="' + t('click_to_edit') + '">' + commentHtml + '</span>' + commentBy + '</td>'
                 + '<td onclick="toggleDetail(\'' + rowId + '\')"><span class="badge badge-' + o.source + '">' + (o.source || '').toUpperCase() + '</span>'

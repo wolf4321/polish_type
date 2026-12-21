@@ -4830,6 +4830,43 @@ async def api_orders(
 
     orders = [_safe_dict(r) for r in rows]
 
+    # Возможные дубли: тот же телефон, та же сумма, ±48 часов, оба не отменены.
+    # Только подсказка в списке — сами заказы не трогаем.
+    try:
+        ids = [o["id"] for o in orders]
+        if ids:
+            async with pool.acquire() as conn:
+                dups = await conn.fetch(f"""
+                    WITH page AS (
+                        SELECT id, total, COALESCE(external_created, created_at) AS t,
+                               right(regexp_replace(COALESCE(customer_phone,''), '[^0-9]', '', 'g'), 9) AS ph
+                        FROM orders
+                        WHERE id = ANY($1) AND COALESCE(total, 0) > 0
+                          AND length(regexp_replace(COALESCE(customer_phone,''), '[^0-9]', '', 'g')) >= 9
+                          AND NOT (lower(COALESCE(status,'')) ~ '{assistant.INVALID_RE}')
+                    ), cand AS (
+                        SELECT id, total, COALESCE(external_id, id::text) AS ext,
+                               COALESCE(external_created, created_at) AS t,
+                               right(regexp_replace(COALESCE(customer_phone,''), '[^0-9]', '', 'g'), 9) AS ph
+                        FROM orders
+                        WHERE COALESCE(external_created, created_at)
+                              BETWEEN (SELECT MIN(t) FROM page) - INTERVAL '48 hours'
+                                  AND (SELECT MAX(t) FROM page) + INTERVAL '48 hours'
+                          AND total IN (SELECT total FROM page)
+                          AND NOT (lower(COALESCE(status,'')) ~ '{assistant.INVALID_RE}')
+                    )
+                    SELECT p.id, array_agg(DISTINCT c.ext) AS twins
+                    FROM page p JOIN cand c
+                      ON c.id <> p.id AND c.total = p.total AND c.ph = p.ph
+                     AND c.t BETWEEN p.t - INTERVAL '48 hours' AND p.t + INTERVAL '48 hours'
+                    GROUP BY p.id""", ids)
+            twins = {r["id"]: list(r["twins"]) for r in dups}
+            for o in orders:
+                if o["id"] in twins:
+                    o["dup_with"] = twins[o["id"]]
+    except Exception as e:
+        print(f"[orders] проверка дублей не удалась: {e}")
+
     # Hide prices if no "prices" permission
     if not has_perm(user, "prices"):
         for o in orders:
