@@ -68,6 +68,7 @@ async def init_tables(conn):
             updated_by VARCHAR(200) DEFAULT '',
             updated_at TIMESTAMP DEFAULT NOW()
         )""")
+    await conn.execute("ALTER TABLE trasy_order_meta ADD COLUMN IF NOT EXISTS edits JSONB DEFAULT '{}'::jsonb")
     # Право «trasy»: один раз выдаём тем, кто сейчас выгружает заказы (логист)
     done = await conn.fetchval("SELECT value FROM app_settings WHERE key='migration:trasy_perm_v1'")
     if not done:
@@ -108,6 +109,24 @@ def _split_address(row):
     elif re.fullmatch(r"\d{5}", zip_):
         zip_ = zip_[:2] + "-" + zip_[2:]
     return zip_, city, street
+
+
+def _edits(raw):
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            raw = {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _addr_for(row, ed):
+    """(ключ кэша, индекс, город, улица, свободный адрес). Логист мог поправить адрес в листе."""
+    free = (ed.get("address") or "").strip()
+    if free:
+        return "ov|" + re.sub(r"\s+", " ", free.lower()), "", "", "", free
+    zip_, city, street = _split_address(row)
+    return _addr_key(zip_, city, street), zip_, city, street, ""
 
 
 def _max_sheet_mm(lines):
@@ -157,25 +176,38 @@ async def trasy_orders(request: Request, day: str = None):
                    AND COALESCE(status, '') !~* '{EXCLUDE_STATUS}'
                    AND COALESCE(external_created, created_at) > NOW() - INTERVAL '{PENDING_DAYS} days')
             ORDER BY COALESCE(external_created, created_at)""", in_routes)
+        meta_rows = await conn.fetch(
+            "SELECT order_id, type_key, edits FROM trasy_order_meta WHERE order_id = ANY($1::int[])",
+            [r["id"] for r in rows])
+        meta = {m["order_id"]: m for m in meta_rows}
         keys = {}
         out = []
         for r in rows:
-            zip_, city, street = _split_address(r)
-            key = _addr_key(zip_, city, street)
+            m = meta.get(r["id"])
+            ed = _edits(m["edits"]) if m else {}
+            key, zip_, city, street, free = _addr_for(r, ed)
             keys[r["id"]] = key
+            z0, c0, s0 = _split_address(r)
             try:
                 items = json.loads(r["items_json"] or "[]")
             except Exception:
                 items = []
-            lines = order_short_lines(items, r["source"])
+            lines_orig = order_short_lines(items, r["source"])
+            el = ed.get("lines")
+            lines_all = [{"t": str(x.get("t") or ""), "h": bool(x.get("h"))} for x in el] \
+                if isinstance(el, list) else [{"t": t, "h": False} for t in lines_orig]
+            lines = [x["t"] for x in lines_all if not x["h"] and x["t"].strip()]
             no_w = sum(1 for it in items if not it.get("weight"))
             cod = r["pay"] == "cod" or "pobran" in (r["shipping_method"] or "").lower()
             out.append({
                 "id": r["id"], "source": r["source"], "seller": r["seller_account"] or "",
                 "ext": r["external_id"], "status": r["status"] or "",
-                "name": r["customer_name"] or "", "phone": r["customer_phone"] or "",
-                "zip": zip_, "city": city, "street": street,
-                "lines": lines, "weight": float(r["weight_kg"] or 0),
+                "name": r["customer_name"] or "", "phone": (ed.get("phone") or r["customer_phone"] or ""),
+                "phone_orig": r["customer_phone"] or "",
+                "zip": zip_, "city": city, "street": street, "free_addr": free,
+                "addr_orig": ", ".join(x for x in [s0, f"{z0} {c0}".strip()] if x),
+                "lines": lines, "lines_all": lines_all, "lines_orig": lines_orig,
+                "edited": bool(ed.get("phone") or free or isinstance(el, list)), "weight": float(r["weight_kg"] or 0),
                 "weight_unknown": (not r["weight_kg"]) or no_w > 0,
                 "max_len_mm": _max_sheet_mm(lines),
                 "greenhouse": any(greenhouse_length(it.get("full_name") or it.get("name") or "")
@@ -186,11 +218,8 @@ async def trasy_orders(request: Request, day: str = None):
                 "created": (r["external_created"] or r["created_at"]).isoformat() if (r["external_created"] or r["created_at"]) else "",
                 "geo": None,
             })
-        meta = {r["order_id"]: r["type_key"] for r in await conn.fetch(
-            "SELECT order_id, type_key FROM trasy_order_meta WHERE order_id = ANY($1::int[])",
-            [o["id"] for o in out])}
         for o in out:
-            o["type"] = meta.get(o["id"]) or ""
+            o["type"] = (meta[o["id"]]["type_key"] if o["id"] in meta else "") or ""
         types = await _get_types(conn)
         if keys:
             geo = await conn.fetch("SELECT key, lat, lon, precision FROM geocode_cache WHERE key = ANY($1)",
@@ -228,8 +257,13 @@ async def _nominatim(session, params):
             return data[0] if data else None
 
 
-async def _geocode(session, zip_, city, street):
+async def _geocode(session, zip_, city, street, free=""):
     tries = []
+    if free:
+        tries.append(("street", {"q": free}))
+        m = re.search(r"\b\d{2}-\d{3}\b", free)
+        if m:
+            tries.append(("zip", {"postalcode": m.group(0)}))
     if street:
         tries.append(("street", {"street": street, "postalcode": zip_, "city": city} if zip_ else
                       {"street": street, "city": city}))
@@ -264,19 +298,19 @@ async def trasy_geocode(request: Request):
     pool = await get_db_pool()
     res = {}
     async with pool.acquire() as conn:
-        rows = await conn.fetch("SELECT id, customer_zip, customer_city, customer_address FROM orders "
-                                "WHERE id = ANY($1::int[])", ids)
+        rows = await conn.fetch("SELECT o.id, o.customer_zip, o.customer_city, o.customer_address, m.edits "
+                                "FROM orders o LEFT JOIN trasy_order_meta m ON m.order_id=o.id "
+                                "WHERE o.id = ANY($1::int[])", ids)
     async with aiohttp.ClientSession() as session:
         for r in rows:
-            zip_, city, street = _split_address(r)
-            key = _addr_key(zip_, city, street)
+            key, zip_, city, street, free = _addr_for(r, _edits(r["edits"]))
             async with pool.acquire() as conn:
                 if not force:
                     c = await conn.fetchrow("SELECT lat, lon, precision FROM geocode_cache WHERE key=$1", key)
                     if c:
                         res[r["id"]] = {"lat": c["lat"], "lon": c["lon"], "precision": c["precision"]} if c["lat"] else {"fail": True}
                         continue
-            g = await _geocode(session, zip_, city, street)
+            g = await _geocode(session, zip_, city, street, free)
             async with pool.acquire() as conn:
                 await conn.execute(
                     "INSERT INTO geocode_cache (key, lat, lon, precision, label, updated_at) "
@@ -300,10 +334,11 @@ async def trasy_pin(request: Request):
         return JSONResponse({"ok": False, "error": "bad input"}, status_code=400)
     pool = await get_db_pool()
     async with pool.acquire() as conn:
-        r = await conn.fetchrow("SELECT customer_zip, customer_city, customer_address FROM orders WHERE id=$1", oid)
+        r = await conn.fetchrow("SELECT o.customer_zip, o.customer_city, o.customer_address, m.edits FROM orders o "
+                                "LEFT JOIN trasy_order_meta m ON m.order_id=o.id WHERE o.id=$1", oid)
         if not r:
             return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
-        key = _addr_key(*_split_address(r))
+        key = _addr_for(r, _edits(r["edits"]))[0]
         await conn.execute(
             "INSERT INTO geocode_cache (key, lat, lon, precision, label, updated_at) VALUES ($1,$2,$3,'manual','',NOW()) "
             "ON CONFLICT (key) DO UPDATE SET lat=$2, lon=$3, precision='manual', updated_at=NOW()", key, lat, lon)
@@ -476,3 +511,88 @@ async def trasy_matrix(request: Request):
     if not j:
         return JSONResponse({"ok": False})
     return JSONResponse({"ok": True, "min": [[round((x or 0) / 60, 1) for x in row] for row in j["durations"]]})
+
+
+@router.post("/api/trasy/order-edit")
+async def trasy_order_edit(request: Request):
+    """Правки логиста для листа: телефон, адрес, строки товара (можно скрыть). Сам заказ не меняется."""
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "trasy"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
+    try:
+        body = await request.json()
+        oid = int(body["id"])
+    except Exception:
+        return JSONResponse({"ok": False, "error": "bad input"}, status_code=400)
+    ed = {}
+    if str(body.get("phone") or "").strip():
+        ed["phone"] = str(body["phone"]).strip()[:60]
+    if str(body.get("address") or "").strip():
+        ed["address"] = str(body["address"]).strip()[:300]
+    if isinstance(body.get("lines"), list):
+        ed["lines"] = [{"t": str(x.get("t") or "")[:300], "h": bool(x.get("h"))}
+                       for x in body["lines"][:60] if isinstance(x, dict)]
+    email = user.get("email", "") if isinstance(user, dict) else ""
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO trasy_order_meta (order_id, edits, updated_by, updated_at) VALUES ($1,$2::jsonb,$3,NOW()) "
+            "ON CONFLICT (order_id) DO UPDATE SET edits=$2::jsonb, updated_by=$3, updated_at=NOW()",
+            oid, json.dumps(ed, ensure_ascii=False), email)
+    return JSONResponse({"ok": True})
+
+
+@router.post("/api/trasy/export")
+async def trasy_export(request: Request):
+    """Excel: лист на каждый рейс (как на экране, с правками логиста)."""
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from fastapi.responses import StreamingResponse
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "trasy"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
+    body = await request.json()
+    day = str(body.get("day") or "")[:10]
+    routes = body.get("routes") or []
+    wb = Workbook()
+    wb.remove(wb.active)
+    head = ["#", "Godz.", "Telefon", "Adres", "Towar", "kg", "Pobranie (zł)", "Nr zamówienia",
+            "Źródło", "Kwota (zł)", "Uwagi"]
+    widths = [5, 8, 16, 42, 60, 8, 13, 22, 16, 11, 40]
+    bold = Font(bold=True)
+    fill = PatternFill("solid", fgColor="EEEEEE")
+    used = set()
+    for r in routes[:20]:
+        name = re.sub(r"[\\/*?:\[\]]", "", str(r.get("name") or "Rejs"))[:28] or "Rejs"
+        base, n = name, 2
+        while name in used:
+            name = f"{base[:25]} {n}"
+            n += 1
+        used.add(name)
+        ws = wb.create_sheet(name)
+        ws.append([f"{r.get('name') or ''} — {day}", f"start {r.get('start_time') or ''}",
+                   f"{r.get('km') or ''} km", f"{r.get('kg') or ''} kg", f"koniec ~{r.get('end') or ''}"])
+        ws["A1"].font = Font(bold=True, size=13)
+        ws.append([])
+        ws.append(head)
+        for c in ws[3]:
+            c.font, c.fill = bold, fill
+        for i, st in enumerate(r.get("stops") or [], 1):
+            ws.append([i, st.get("eta", ""), st.get("phone", ""), st.get("address", ""),
+                       "\n".join(st.get("lines") or []), st.get("kg", ""),
+                       st.get("cod") or "", st.get("ext", ""), st.get("source", ""),
+                       st.get("total", ""), st.get("comment", "")])
+        for row in ws.iter_rows(min_row=4):
+            for c in row:
+                c.alignment = Alignment(wrap_text=True, vertical="top")
+        for i, w in enumerate(widths):
+            ws.column_dimensions[chr(65 + i)].width = w
+        ws.freeze_panes = "A4"
+    if not wb.sheetnames:
+        wb.create_sheet("Trasy")
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f'attachment; filename="trasy_{day}.xlsx"'})

@@ -113,6 +113,7 @@
         <button onclick="addRoute()" data-i18n="tr_add">+ Rejs</button>
         <button onclick="save()" id="btn-save" data-i18n="tr_save">Zapisz</button>
         <button onclick="openTypes()" data-i18n="tr_types">Typy</button>
+        <button onclick="routeExport(ROUTES.filter(function(r){ return r.order_ids.length; }))" data-i18n="tr_excel_all">Excel — wszystkie rejsy</button>
         <span class="info" id="info"></span>
     </div>
     <div class="tr-wrap">
@@ -149,6 +150,18 @@
     </div>
 </div>
 
+<div class="modal-bg" id="ed-bg" onclick="if(event.target===this)this.classList.remove('on')">
+    <div class="mdl" style="max-width:640px">
+        <h3 data-i18n="tr_edit_title">Zamówienie w trasie</h3>
+        <div id="ed-body"></div>
+        <div style="display:flex;justify-content:space-between;margin-top:12px;">
+            <button class="btn-sm" onclick="resetEdit()" data-i18n="tr_reset">Przywróć z zamówienia</button>
+            <span><button class="btn-sm" onclick="saveEdit()" data-i18n="tr_save">Zapisz</button>
+            <button class="btn-sm" onclick="document.getElementById('ed-bg').classList.remove('on')" data-i18n="tr_close">Zamknij</button></span>
+        </div>
+    </div>
+</div>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="/static/i18n.js"></script>
 <script>
@@ -158,7 +171,7 @@ EKOMAT.extend({
     tr_auto:'Rozplanuj automatycznie', tr_add:'+ Rejs', tr_save:'Zapisz', tr_saved:'Zapisano', tr_unsaved:'Niezapisane zmiany',
     tr_free:'Do rozplanowania', tr_route:'Rejs', tr_stops:'przyst.', tr_opt:'Ułóż kolejność', tr_gmaps:'Google Maps',
     tr_print:'Lista dla kierowcy', tr_sms:'SMS', tr_del:'Usuń rejs', tr_start:'start', tr_back:'koniec',
-    tr_hint:'Kliknij rejs, żeby był aktywny, potem klikaj zamówienia na liście lub na mapie — dodają się do niego. Ponowne kliknięcie zdejmuje z rejsu.',
+    tr_hint:'Kliknij rejs, żeby był aktywny, potem klikaj punkty na mapie — dodają się do niego (ponowne kliknięcie zdejmuje). Kółko przy zamówieniu — edycja: typ, telefon, adres, towar.',
     tr_geo:'Szukam adresów na mapie: {n} zostało…', tr_nogeo:'brak na mapie', tr_approx:'≈ kod/miasto', tr_pin:'Wskaż na mapie',
     tr_pin_msg:'Kliknij na mapie miejsce dostawy: {name}. Esc — anuluj.', tr_noweight:'waga ?', tr_none:'Pusto',
     tr_orders:'zamówień', tr_maxlen:'najdł.', tr_auto_q:'Rozplanować {n} zamówień na rejsy po max {kg} kg? Obecne rejsy zostaną zastąpione.',
@@ -167,14 +180,17 @@ EKOMAT.extend({
     tr_cod:'pobranie', tr_del_q:'Usunąć rejs? Zamówienia wrócą do listy.', tr_leave:'Są niezapisane zmiany. Wyjść?',
     tr_nopos:'Bez punktu na mapie — kliknij «Wskaż na mapie»',
     tr_types:'Typy', tr_types_title:'Typy zamówień', tr_types_hint:'Kolor punktu na mapie. «Na koniec» — przy układaniu kolejności takie zamówienia idą na koniec rejsu.',
-    tr_type_add:'+ Typ', tr_last:'na koniec', tr_road:'po drogach', tr_air:'w linii prostej'
+    tr_type_add:'+ Typ', tr_last:'na koniec', tr_road:'po drogach', tr_air:'w linii prostej',
+    tr_edit:'Edytuj: typ, telefon, adres, towar', tr_edit_title:'Zamówienie w trasie', tr_type:'Typ', tr_phone:'Telefon', tr_addr:'Adres',
+    tr_addr_hint:'Puste — adres z zamówienia. Zmiana adresu przesunie punkt na mapie.', tr_goods:'Towar', tr_hide:'ukryj', tr_line_add:'+ linia',
+    tr_reset:'Przywróć z zamówienia', tr_edited:'Zmienione w trasie (zamówienie bez zmian)', tr_excel_all:'Excel — wszystkie rejsy'
   },
   ru:{
     nav_dash:'Сводка', nav_orders:'Заказы', nav_users:'Пользователи', nav_products:'Каталог', nav_trasy:'Маршруты', logout:'Выйти',
     tr_auto:'Разложить автоматически', tr_add:'+ Рейс', tr_save:'Сохранить', tr_saved:'Сохранено', tr_unsaved:'Есть несохранённое',
     tr_free:'Не распределены', tr_route:'Рейс', tr_stops:'точек', tr_opt:'Выстроить порядок', tr_gmaps:'Google Maps',
     tr_print:'Лист водителю', tr_sms:'SMS', tr_del:'Удалить рейс', tr_start:'выезд', tr_back:'финиш',
-    tr_hint:'Нажми на рейс — он станет активным, потом нажимай заказы в списке или на карте — они добавятся в него. Повторное нажатие убирает из рейса.',
+    tr_hint:'Нажми на рейс — он станет активным, потом нажимай точки на карте — они добавятся в него (повторное нажатие убирает). Кружок у заказа — правка: тип, телефон, адрес, товар.',
     tr_geo:'Ищу адреса на карте: осталось {n}…', tr_nogeo:'нет на карте', tr_approx:'≈ по индексу', tr_pin:'Указать на карте',
     tr_pin_msg:'Нажми на карте место доставки: {name}. Esc — отмена.', tr_noweight:'вес ?', tr_none:'Пусто',
     tr_orders:'заказов', tr_maxlen:'макс. длина', tr_auto_q:'Разложить {n} заказов по рейсам до {kg} кг? Текущие рейсы будут заменены.',
@@ -183,7 +199,10 @@ EKOMAT.extend({
     tr_cod:'наложка', tr_del_q:'Удалить рейс? Заказы вернутся в список.', tr_leave:'Есть несохранённые изменения. Уйти?',
     tr_nopos:'Нет точки на карте — нажми «Указать на карте»',
     tr_types:'Типы', tr_types_title:'Типы заказов', tr_types_hint:'Цвет точки на карте. «В конец» — при выстраивании порядка такие заказы ставятся в конец рейса.',
-    tr_type_add:'+ Тип', tr_last:'в конец', tr_road:'по дорогам', tr_air:'по прямой'
+    tr_type_add:'+ Тип', tr_last:'в конец', tr_road:'по дорогам', tr_air:'по прямой',
+    tr_edit:'Править: тип, телефон, адрес, товар', tr_edit_title:'Заказ в маршруте', tr_type:'Тип', tr_phone:'Телефон', tr_addr:'Адрес',
+    tr_addr_hint:'Пусто — адрес из заказа. Новый адрес передвинет точку на карте.', tr_goods:'Товар', tr_hide:'скрыть', tr_line_add:'+ строка',
+    tr_reset:'Вернуть как в заказе', tr_edited:'Изменено в маршруте (сам заказ не тронут)', tr_excel_all:'Excel — все рейсы'
   }
 });
 var T = function(k, v){ var s = EKOMAT.t(k); if (v) for (var x in v) s = s.split('{'+x+'}').join(v[x]); return s; };
@@ -306,6 +325,7 @@ function routeStats(r){
 }
 function hhmm(m){ m = Math.round(m); var h = Math.floor(m/60) % 24, mm = m % 60; return (h<10?'0':'')+h+':'+(mm<10?'0':'')+mm; }
 
+function addrText(o){ return o.free_addr || ((o.street ? o.street + ', ' : '') + [o.zip, o.city].filter(Boolean).join(' ')); }
 function orderRow(o, idx, ri){
     var ty = typeOf(o), color = ty.color, ring = ri == null ? 'transparent' : COLORS[ri % COLORS.length];
     var tags = '';
@@ -313,20 +333,77 @@ function orderRow(o, idx, ri){
     if (o.cod) tags += '<span class="tg cod">' + T('tr_cod') + ' ' + Math.round(o.total) + ' zł</span>';
     if (!pos(o)) tags += o.geo && o.geo.fail ? '<span class="tg bad">' + T('tr_nogeo') + '</span>' : '';
     else if (o.geo.precision === 'zip' || o.geo.precision === 'city') tags += '<span class="tg ap">' + T('tr_approx') + '</span>';
+    if (o.edited) tags += '<span class="tg" title="' + esc(T('tr_edited')) + '">✎</span>';
     var mv = ri == null ? '' : '<div class="mv"><button title="↑" onclick="event.stopPropagation();moveStop(' + ri + ',' + idx + ',-1)">↑</button>'
-        + '<button title="↓" onclick="event.stopPropagation();moveStop(' + ri + ',' + idx + ',1)">↓</button></div>';
+        + '<button title="↓" onclick="event.stopPropagation();moveStop(' + ri + ',' + idx + ',1)">↓</button>'
+        + '<button title="✕" onclick="event.stopPropagation();toggle(' + o.id + ')">✕</button></div>';
     var pin = (!pos(o) || (o.geo && o.geo.precision !== 'street' && o.geo.precision !== 'manual'))
         ? ' · <a href="#" onclick="event.stopPropagation();startPin(' + o.id + ');return false;">' + T('tr_pin') + '</a>' : '';
-    return '<div class="tr-o" onclick="toggle(' + o.id + ')" onmouseenter="hl(' + o.id + ')" onmouseleave="closeTips()">'
-        + '<div class="n" style="background:' + color + ';box-shadow:0 0 0 2px ' + ring + '">' + (ri == null ? '' : idx + 1) + '</div>'
-        + '<div class="b"><div class="t1"><span class="cl">' + esc(o.name || '—') + '</span>' + tags + '</div>'
-        + '<div class="ad">' + esc([o.zip, o.city].filter(Boolean).join(' ')) + (o.street ? ', ' + esc(o.street) : '') + ' · ' + esc(o.source) + ' #' + esc(o.ext) + pin + '</div>'
+    return '<div class="tr-o" onclick="focusOrder(' + o.id + ')" onmouseenter="hl(' + o.id + ')" onmouseleave="closeTips()">'
+        + '<div class="n" title="' + esc(T('tr_edit')) + '" style="cursor:pointer;background:' + color + ';box-shadow:0 0 0 2px ' + ring + '" onclick="event.stopPropagation();openEdit(' + o.id + ')">' + (ri == null ? '✎' : idx + 1) + '</div>'
+        + '<div class="b"><div class="t1"><span class="cl" style="font-family:\'IBM Plex Mono\',monospace">' + esc(o.phone || '—') + '</span>' + tags + '</div>'
+        + '<div class="ad" style="color:var(--ink)">' + esc(addrText(o)) + pin + '</div>'
+        + '<div class="ad">#' + esc(o.ext) + ' · ' + esc(o.source) + ' · ' + Math.round(o.total) + ' zł</div>'
         + '<div class="ln">' + o.lines.map(esc).join('<br>') + '</div>'
         + (o.comment ? '<div class="ad">💬 ' + esc(o.comment) + '</div>' : '')
-        + '<div style="margin-top:3px"><select class="tr-type" onclick="event.stopPropagation()" onchange="setType(' + o.id + ',this.value)">'
-        + TYPES.map(function(t){ return '<option value="' + esc(t.key) + '"' + (t.key === ty.key ? ' selected' : '') + '>' + esc(t.name) + (t.last ? ' ⇥' : '') + '</option>'; }).join('') + '</select></div>'
         + '</div><div class="r"><span class="kg">' + (o.weight_unknown ? (o.weight ? fmtKg(o.weight) + '+?' : '?') : fmtKg(o.weight)) + ' kg</span>'
         + (o.max_len_mm ? '<span class="ad">' + (o.max_len_mm/1000).toLocaleString('pl-PL') + ' m</span>' : '') + mv + '</div></div>';
+}
+function focusOrder(id){ var m = MARK[id]; if (!m) return; map.panTo(m.getLatLng()); setTimeout(function(){ hl(id); }, 300); }
+
+/* Редактор заказа для листа: тип, телефон, адрес, строки товара (скрыть/изменить). Заказ в системе не меняется. */
+var ED = null;
+function openEdit(id){
+    var o = ORD[id];
+    ED = {id:id, type: typeOf(o).key, phone: o.phone, address: o.free_addr || '', lines: JSON.parse(JSON.stringify(o.lines_all))};
+    renderEdit(); document.getElementById('ed-bg').classList.add('on');
+}
+function renderEdit(){
+    var o = ORD[ED.id], h = '';
+    h += '<div style="font-size:12px;color:var(--muted);margin-bottom:8px">#' + esc(o.ext) + ' · ' + esc(o.source) + ' · ' + esc(o.name) + '</div>';
+    h += '<div class="ty-row"><b style="width:90px">' + T('tr_type') + '</b><select id="ed-type" class="tr-type" style="max-width:none;flex:1;font-size:13px;padding:4px" onchange="ED.type=this.value">'
+        + TYPES.map(function(t){ return '<option value="' + esc(t.key) + '"' + (t.key === ED.type ? ' selected' : '') + '>● ' + esc(t.name) + (t.last ? ' ⇥' : '') + '</option>'; }).join('') + '</select></div>';
+    h += '<div class="ty-row"><b style="width:90px">' + T('tr_phone') + '</b><input type="text" value="' + esc(ED.phone) + '" oninput="ED.phone=this.value" placeholder="' + esc(o.phone_orig) + '"></div>';
+    h += '<div class="ty-row"><b style="width:90px">' + T('tr_addr') + '</b><input type="text" value="' + esc(ED.address) + '" oninput="ED.address=this.value" placeholder="' + esc(o.addr_orig) + '"></div>';
+    h += '<div style="font-size:12px;color:var(--muted);margin:-2px 0 10px 98px">' + T('tr_addr_hint') + '</div>';
+    h += '<b style="font-size:13px">' + T('tr_goods') + '</b><div style="margin-top:6px">' + ED.lines.map(function(l, i){
+        return '<div class="ty-row"><input type="text" value="' + esc(l.t) + '" oninput="ED.lines[' + i + '].t=this.value" style="font-family:\'IBM Plex Mono\',monospace;font-size:12px' + (l.h ? ';opacity:.45;text-decoration:line-through' : '') + '">'
+            + '<label style="font-size:12px;display:flex;gap:4px;align-items:center;white-space:nowrap"><input type="checkbox"' + (l.h ? ' checked' : '') + ' onchange="ED.lines[' + i + '].h=this.checked;renderEdit()">' + T('tr_hide') + '</label>'
+            + '<button class="btn-sm" onclick="ED.lines.splice(' + i + ',1);renderEdit()">✕</button></div>'; }).join('') + '</div>';
+    h += '<button class="btn-sm" onclick="ED.lines.push({t:\'\',h:false});renderEdit()">' + T('tr_line_add') + '</button>';
+    document.getElementById('ed-body').innerHTML = h;
+}
+function resetEdit(){ var o = ORD[ED.id]; ED.phone = o.phone_orig; ED.address = ''; ED.lines = o.lines_orig.map(function(t){ return {t:t, h:false}; }); renderEdit(); }
+function saveEdit(){
+    var o = ORD[ED.id], same = JSON.stringify(ED.lines) === JSON.stringify(o.lines_orig.map(function(t){ return {t:t, h:false}; }));
+    var body = {id: ED.id, phone: ED.phone.trim() === (o.phone_orig || '').trim() ? '' : ED.phone.trim(),
+        address: ED.address.trim(), lines: same ? null : ED.lines};
+    var addrChanged = (body.address || '') !== (o.free_addr || '');
+    Promise.all([
+        fetch('/api/trasy/order-edit', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)}),
+        ED.type !== typeOf(o).key ? fetch('/api/trasy/order-type', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id:ED.id, type:ED.type})}) : null
+    ]).then(function(){
+        o.type = ED.type; o.phone = body.phone || o.phone_orig; o.free_addr = body.address;
+        o.lines_all = same ? o.lines_orig.map(function(t){ return {t:t, h:false}; }) : ED.lines;
+        o.lines = o.lines_all.filter(function(l){ return !l.h && l.t.trim(); }).map(function(l){ return l.t; });
+        o.edited = !!(body.phone || body.address || !same);
+        if (addrChanged){ o.geo = null; geocodeLoop(); }
+        document.getElementById('ed-bg').classList.remove('on'); render();
+    });
+}
+
+/* Excel: лист на каждый рейс */
+function routeExport(list){
+    var day = document.getElementById('day').value;
+    var routes = list.map(function(r){ var s = routeStats(r);
+        return {name:r.name, start_time:r.start_time, km:s.km, kg:fmtKg(s.kg) + (s.unk ? '+?' : ''), end:hhmm(s.end),
+            stops: r.order_ids.map(function(id, i){ var o = ORD[id];
+                return {eta:hhmm(s.etas[i]), phone:o.phone, address:addrText(o), lines:o.lines, kg:o.weight_unknown ? (o.weight ? fmtKg(o.weight) + '+?' : '?') : o.weight,
+                    cod: o.cod ? +o.total.toFixed(2) : '', ext:o.ext, source:o.source, total:+o.total.toFixed(2), comment:o.comment}; })}; });
+    fetch('/api/trasy/export', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({day:day, routes:routes})})
+        .then(function(r){ return r.blob(); }).then(function(b){
+            var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'trasy_' + day + '.xlsx';
+            document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1000); });
 }
 
 function render(fit){
@@ -347,6 +424,7 @@ function render(fit){
         h += '<div class="tr-acts"><button onclick="optimize(' + ri + ')">' + T('tr_opt') + '</button>'
             + '<button onclick="gmaps(' + ri + ')">' + T('tr_gmaps') + '</button>'
             + '<button onclick="printRoute(' + ri + ')">' + T('tr_print') + '</button>'
+            + '<button onclick="routeExport([ROUTES[' + ri + ']])">Excel</button>'
             + '<button onclick="openSms(' + ri + ')">' + T('tr_sms') + '</button>'
             + '<button onclick="delRoute(' + ri + ')" style="margin-left:auto">' + T('tr_del') + '</button></div></div>';
     });
@@ -381,7 +459,7 @@ function drawMap(fit){
         var ri = a[o.id], ty = typeOf(o), ring = ri == null ? '#fff' : COLORS[ri % COLORS.length];
         var n = ri == null ? '' : ROUTES[ri].order_ids.indexOf(o.id) + 1;
         var m = L.marker([p.lat, p.lon], {icon: L.divIcon({className:'lbl-n', html:'<div style="background:' + ty.color + ';border:3px solid ' + ring + (ri == null ? ';opacity:.85' : '') + '">' + n + '</div>', iconSize:[26,26], iconAnchor:[13,13]})});
-        m.bindTooltip((n ? n + '. ' : '') + '<b>' + esc(o.name || '—') + '</b> · ' + fmtKg(o.weight) + (o.weight_unknown ? '+?' : '') + ' kg<br>' + esc(o.zip + ' ' + o.city), {direction:'top', offset:[0,-12]});
+        m.bindTooltip((n ? n + '. ' : '') + '<b>' + esc(o.phone || '—') + '</b> · ' + fmtKg(o.weight) + (o.weight_unknown ? '+?' : '') + ' kg<br>' + esc(o.zip + ' ' + o.city), {direction:'top', offset:[0,-12]});
         m.on('click', function(){ toggle(o.id); });
         m.addTo(layer); MARK[o.id] = m; bounds.push([p.lat, p.lon]);
     });
@@ -487,8 +565,8 @@ function gmaps(ri){
 function printRoute(ri){
     var r = ROUTES[ri], s = routeStats(r), day = document.getElementById('day').value;
     var rows = r.order_ids.map(function(id, i){ var o = ORD[id];
-        return '<tr><td>' + (i + 1) + '</td><td>~' + hhmm(s.etas[i]) + '</td><td><b>' + esc(o.name) + '</b><br>' + esc(o.phone) + '</td>'
-            + '<td>' + esc(o.street) + '<br>' + esc(o.zip + ' ' + o.city) + '</td><td class="m">' + o.lines.map(esc).join('<br>') + '</td>'
+        return '<tr><td>' + (i + 1) + '</td><td>~' + hhmm(s.etas[i]) + '</td><td><b>' + esc(o.phone) + '</b></td>'
+            + '<td>' + esc(addrText(o)) + '</td><td class="m">' + o.lines.map(esc).join('<br>') + '</td>'
             + '<td>' + fmtKg(o.weight) + (o.weight_unknown ? '+?' : '') + '</td><td>' + (o.cod ? '<b>' + o.total.toFixed(2) + ' zł</b>' : '—') + '</td>'
             + '<td>' + esc(o.comment) + '</td></tr>'; }).join('');
     var html = '<!doctype html><html><head><meta charset="utf-8"><title>' + esc(r.name + ' ' + day) + '</title><style>'
