@@ -484,6 +484,28 @@ async def api_product_update(pid: int, request: Request):
     return JSONResponse({"ok": True, "conflicts": conflicts})
 
 
+@router.put("/api/products/{pid}/weight")
+async def api_product_weight(pid: int, request: Request):
+    """Только вес — для быстрого заполнения в списке «Bez wagi»."""
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "products"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
+    body = await request.json()
+    raw = str(body.get("weight_kg", "")).strip().replace(",", ".")
+    try:
+        w = float(raw) if raw else None
+    except ValueError:
+        return JSONResponse({"ok": False, "error": "waga: liczba"}, status_code=400)
+    if w is not None and not (0 <= w < 5000):
+        return JSONResponse({"ok": False, "error": "waga poza zakresem"}, status_code=400)
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        r = await conn.execute("UPDATE products SET weight_kg=$1, updated_at=NOW() WHERE id=$2", w, pid)
+    if r.endswith(" 0"):
+        return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
+    return JSONResponse({"ok": True, "weight_kg": w})
+
+
 @router.delete("/api/products/{pid}")
 async def api_product_delete(pid: int, request: Request):
     """Удаление = скрыть (active=false). Старые заказы ссылаются на товар по id."""

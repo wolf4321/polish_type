@@ -140,6 +140,7 @@
             <select id="cat" onchange="render()"></select>
             <label><input type="checkbox" id="show-off" onchange="render()"> <span data-i18n="pr_show_off">Pokaż ukryte</span></label>
             <label><input type="checkbox" id="only-dup" onchange="render()"> <span data-i18n="pr_only_dup">Tylko powtórzone kody</span></label>
+            <label><input type="checkbox" id="only-nw" onchange="render()"> <span data-i18n="pr_only_nw">Tylko bez wagi</span> (<span id="nw-n">0</span>)</label>
             <span class="pr-count" id="count"></span>
         </div>
         <div class="pr-bar" id="sel-bar">
@@ -207,6 +208,7 @@ EKOMAT.extend({
   pl:{
     nav_dash:'Pulpit', nav_orders:'Zamówienia', nav_users:'Użytkownicy', nav_products:'Katalog',nav_assistant:'Asystent', logout:'Wyloguj',
     pr_title:'Katalog produktów', pr_sub:'Nazwy, kody EAN i waga — z nich składają się zamówienia',
+    pr_only_nw:'Tylko bez wagi',
     pr_add:'+ Dodaj produkt', pr_search:'Szukaj: nazwa lub kod', pr_show_off:'Pokaż ukryte',
     pr_only_dup:'Tylko powtórzone kody', pr_all_cats:'Wszystkie kategorie',
     pr_th_name:'Produkt', pr_th_cat:'Kategoria', pr_th_w:'Waga/szt.', pr_th_codes:'Kody',
@@ -233,6 +235,7 @@ EKOMAT.extend({
   ru:{
     nav_dash:'Сводка', nav_orders:'Заказы', nav_users:'Пользователи', nav_products:'Каталог',nav_assistant:'Помощник', logout:'Выйти',
     pr_title:'Каталог товаров', pr_sub:'Названия, коды EAN и вес — из них собираются заказы',
+    pr_only_nw:'Только без веса',
     pr_add:'+ Добавить товар', pr_search:'Поиск: название или код', pr_show_off:'Показать скрытые',
     pr_only_dup:'Только повторяющиеся коды', pr_all_cats:'Все категории',
     pr_th_name:'Товар', pr_th_cat:'Категория', pr_th_w:'Вес/шт.', pr_th_codes:'Коды',
@@ -467,16 +470,34 @@ function load(){
     });
 }
 
+/* Быстрый ввод веса в режиме «Tylko bez wagi»: строка остаётся до перезагрузки. */
+function saveW(id, el) {
+    var v = el.value.trim();
+    el.style.outline = '';
+    fetch('/api/products/' + id + '/weight', {method: 'PUT', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({weight_kg: v})})
+      .then(function(r){ return r.json(); }).then(function(d){
+        if (!d.ok) { el.style.outline = '2px solid #dc2626'; alert(d.error || 'Błąd'); return; }
+        var p = ALL.filter(function(x){ return x.id === id; })[0];
+        if (p) { p.weight_kg = d.weight_kg; p._wEdited = true; }
+        el.style.outline = '2px solid #16a34a';
+        document.getElementById('nw-n').textContent = ALL.filter(function(p){ return p.active && p.weight_kg == null; }).length;
+      }).catch(function(){ el.style.outline = '2px solid #dc2626'; });
+}
+
 function render(){
     var q = document.getElementById('q').value.trim().toLowerCase();
     var cat = document.getElementById('cat').value;
     var off = document.getElementById('show-off').checked;
     var dup = document.getElementById('only-dup').checked;
+    var nw = document.getElementById('only-nw').checked;
+    document.getElementById('nw-n').textContent = ALL.filter(function(p){ return p.active && p.weight_kg == null; }).length;
     var words = q ? q.split(/\s+/) : [];
     var list = ALL.filter(function(p){
         if (!off && !p.active) return false;
         if (cat && p.category !== cat) return false;
         if (dup && !p._dup) return false;
+        if (nw && p.weight_kg != null && !p._wEdited) return false;
         return words.every(function(w){ return p._hay.indexOf(w) >= 0; });
     });
     VISIBLE = list.slice(0, LIMIT).map(function(p){ return p.id; });
@@ -492,7 +513,10 @@ function render(){
             + (attrs ? '<div class="pr-attrs">' + attrs + '</div>' : '')
             + (p.active ? '' : '<div class="pr-attrs">' + esc(T('pr_hidden')) + '</div>') + '</td>'
             + '<td class="hide-sm">' + esc(p.category) + '</td>'
-            + '<td class="r num">' + (p.weight_kg != null ? fmtW(p.weight_kg) + ' kg' : '<span class="pr-w-none">—</span>') + '</td>'
+            + '<td class="r num">' + (nw
+                ? '<input type="text" inputmode="decimal" class="w-in" style="width:70px;text-align:right" placeholder="kg" value="'
+                  + (p.weight_kg != null ? String(p.weight_kg).replace('.', ',') : '') + '" onchange="saveW(' + p.id + ', this)">'
+                : (p.weight_kg != null ? fmtW(p.weight_kg) + ' kg' : '<span class="pr-w-none">—</span>')) + '</td>'
             + '<td class="pr-codes">' + codes + '</td></tr>';
     }).join('');
     document.getElementById('rows').innerHTML = html || '<tr><td colspan="5"><div class="empty">—</div></td></tr>';
