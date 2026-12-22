@@ -4038,3 +4038,7 @@ app.include_router(orders_export.router)
 
 import manual_orders  # noqa: E402
 app.include_router(manual_orders.router)
+
+# Цены oteko.pl → каталог (для ручных заказов). Пока только проверка: /admin/oteko-prices?dry=1
+import oteko_prices  # noqa: E402
+app.include_router(oteko_prices.router)
