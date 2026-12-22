@@ -14,7 +14,15 @@
     <link rel="stylesheet" href="/static/theme.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
     <style>
-        .tr-wrap{display:grid;grid-template-columns:440px 1fr;gap:14px;height:calc(100vh - 150px);min-height:520px;}
+        .tr-wrap{display:grid;grid-template-columns:var(--side,360px) 10px 1fr;gap:0;height:calc(100vh - 118px);min-height:520px;}
+        .tr-split{cursor:col-resize;display:flex;align-items:center;justify-content:center;}
+        .tr-split::after{content:'';width:4px;height:48px;border-radius:3px;background:var(--line);}
+        .tr-split:hover::after,.tr-split.drag::after{background:var(--accent);}
+        .tr-type{font:11px inherit;font-family:inherit;border:1px solid var(--line);border-radius:6px;background:var(--input-bg);color:var(--ink);padding:0 2px;max-width:150px;}
+        .ty-row{display:flex;gap:8px;align-items:center;margin-bottom:6px;font-size:13px;}
+        .ty-row input[type=text]{flex:1;padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:var(--input-bg);color:var(--ink);font:inherit;}
+        .ty-row input[type=color]{width:34px;height:28px;border:none;background:none;padding:0;}
+        .main{max-width:none;}
         .tr-side{overflow:auto;padding-right:4px;}
         #map{border-radius:12px;border:1px solid var(--line);height:100%;min-height:480px;}
         .tr-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;}
@@ -70,7 +78,7 @@
         .sms-row .h b{flex:1;}
         .sms-row a,.sms-row button{font-size:12px;}
         .sms-txt{font-size:12.5px;color:var(--ink-soft);white-space:pre-wrap;}
-        @media (max-width:900px){.tr-wrap{grid-template-columns:1fr;height:auto;} #map{height:420px;}}
+        @media (max-width:900px){.tr-wrap{grid-template-columns:1fr;height:auto;} .tr-split{display:none;} #map{height:420px;}}
     </style>
 </head>
 <body>
@@ -104,10 +112,12 @@
         <button class="primary" onclick="autoPlan()" data-i18n="tr_auto">Rozplanuj automatycznie</button>
         <button onclick="addRoute()" data-i18n="tr_add">+ Rejs</button>
         <button onclick="save()" id="btn-save" data-i18n="tr_save">Zapisz</button>
+        <button onclick="openTypes()" data-i18n="tr_types">Typy</button>
         <span class="info" id="info"></span>
     </div>
     <div class="tr-wrap">
         <div class="tr-side" id="side"></div>
+        <div class="tr-split" id="split" title="↔"></div>
         <div id="map"></div>
     </div>
 </main>
@@ -122,6 +132,19 @@
         <div style="text-align:right;margin-top:10px;">
             <button class="btn-sm" onclick="copyAllSms()" data-i18n="tr_sms_copy_all">Kopiuj wszystkie</button>
             <button class="btn-sm" onclick="document.getElementById('sms-bg').classList.remove('on')" data-i18n="tr_close">Zamknij</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal-bg" id="ty-bg" onclick="if(event.target===this)this.classList.remove('on')">
+    <div class="mdl" style="max-width:520px">
+        <h3 data-i18n="tr_types_title">Typy zamówień</h3>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px;" data-i18n="tr_types_hint">Kolor punktu na mapie. «Na koniec» — przy układaniu kolejności takie zamówienia idą na koniec rejsu.</div>
+        <div id="ty-list"></div>
+        <div style="display:flex;justify-content:space-between;margin-top:10px;">
+            <button class="btn-sm" onclick="TY_EDIT.push({key:'t'+Date.now().toString(36),name:'',color:'#6b7280',last:false});renderTypes()" data-i18n="tr_type_add">+ Typ</button>
+            <span><button class="btn-sm" onclick="saveTypes()" data-i18n="tr_save">Zapisz</button>
+            <button class="btn-sm" onclick="document.getElementById('ty-bg').classList.remove('on')" data-i18n="tr_close">Zamknij</button></span>
         </div>
     </div>
 </div>
@@ -142,7 +165,9 @@ EKOMAT.extend({
     tr_over:'Przekroczona ładowność!', tr_sms_title:'SMS do klientów', tr_close:'Zamknij', tr_sms_copy_all:'Kopiuj wszystkie',
     tr_sms_hint:'Szablon: {data}, {od}, {do}, {sklep}, {kwota}. Zapamiętuje się w tej przeglądarce.', tr_copied:'Skopiowano',
     tr_cod:'pobranie', tr_del_q:'Usunąć rejs? Zamówienia wrócą do listy.', tr_leave:'Są niezapisane zmiany. Wyjść?',
-    tr_nopos:'Bez punktu na mapie — kliknij «Wskaż na mapie»'
+    tr_nopos:'Bez punktu na mapie — kliknij «Wskaż na mapie»',
+    tr_types:'Typy', tr_types_title:'Typy zamówień', tr_types_hint:'Kolor punktu na mapie. «Na koniec» — przy układaniu kolejności takie zamówienia idą na koniec rejsu.',
+    tr_type_add:'+ Typ', tr_last:'na koniec', tr_road:'po drogach', tr_air:'w linii prostej'
   },
   ru:{
     nav_dash:'Сводка', nav_orders:'Заказы', nav_users:'Пользователи', nav_products:'Каталог', nav_trasy:'Маршруты', logout:'Выйти',
@@ -156,15 +181,17 @@ EKOMAT.extend({
     tr_over:'Перегруз!', tr_sms_title:'SMS клиентам', tr_close:'Закрыть', tr_sms_copy_all:'Копировать все',
     tr_sms_hint:'Шаблон: {data}, {od}, {do}, {sklep}, {kwota}. Запоминается в этом браузере.', tr_copied:'Скопировано',
     tr_cod:'наложка', tr_del_q:'Удалить рейс? Заказы вернутся в список.', tr_leave:'Есть несохранённые изменения. Уйти?',
-    tr_nopos:'Нет точки на карте — нажми «Указать на карте»'
+    tr_nopos:'Нет точки на карте — нажми «Указать на карте»',
+    tr_types:'Типы', tr_types_title:'Типы заказов', tr_types_hint:'Цвет точки на карте. «В конец» — при выстраивании порядка такие заказы ставятся в конец рейса.',
+    tr_type_add:'+ Тип', tr_last:'в конец', tr_road:'по дорогам', tr_air:'по прямой'
   }
 });
 var T = function(k, v){ var s = EKOMAT.t(k); if (v) for (var x in v) s = s.split('{'+x+'}').join(v[x]); return s; };
 
 var COLORS = ['#2563eb','#dc2626','#16a34a','#d97706','#7c3aed','#0891b2','#db2777','#65a30d','#ea580c','#4f46e5'];
 var SHOPS = {oteko:'OTEKO', dobraszklarnia:'Dobra Szklarnia', cieplarnia:'Cieplarnia', manual:'OTEKO', allegro:'', erli:''};
-var SPEED = 55, ROAD = 1.3, STOP_MIN = 20, STOP_GH_MIN = 35, LOAD_MAX = 0.97;
-var D = null, ORD = {}, ROUTES = [], ACTIVE = 0, DIRTY = false, PIN_FOR = null;
+var SPEED = 55, ROAD_F = 1.3, STOP_MIN = 20, STOP_GH_MIN = 35, LOAD_MAX = 0.97;
+var D = null, ORD = {}, ROUTES = [], ACTIVE = 0, DIRTY = false, PIN_FOR = null, TYPES = [], TY_EDIT = [], ROAD = {}, ROAD_BUSY = {};
 var map, layer, depotMarker;
 
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -194,7 +221,7 @@ function load(){
     var day = document.getElementById('day').value;
     if (DIRTY && !confirm(T('tr_leave'))) return;
     fetch('/api/trasy/orders?day=' + encodeURIComponent(day)).then(function(r){ return r.json(); }).then(function(j){
-        D = j; ORD = {}; j.orders.forEach(function(o){ ORD[o.id] = o; });
+        D = j; ORD = {}; TYPES = j.types || []; j.orders.forEach(function(o){ ORD[o.id] = o; });
         ROUTES = j.routes.map(function(r){ return {name:r.name, order_ids:r.order_ids.filter(function(i){ return ORD[i]; }), start_time:r.start_time}; });
         if (!ROUTES.length) ROUTES.push({name: T('tr_route') + ' 1', order_ids: [], start_time: '07:00'});
         ACTIVE = 0; dirty(false); render(true); geocodeLoop();
@@ -215,28 +242,75 @@ function geocodeLoop(){
     }).catch(function(){ info.textContent = summary(); });
 }
 
+function typeOf(o){
+    var k = o.type || (o.greenhouse ? 'szkl' : 'poli');
+    for (var i = 0; i < TYPES.length; i++) if (TYPES[i].key === k) return TYPES[i];
+    return {key:'', name:'—', color:'#6b7280', last:false};
+}
+function setType(id, key){
+    ORD[id].type = key;
+    fetch('/api/trasy/order-type', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id:id, type:key})});
+    render();
+}
+function openTypes(){ TY_EDIT = JSON.parse(JSON.stringify(TYPES)); renderTypes(); document.getElementById('ty-bg').classList.add('on'); }
+function renderTypes(){
+    document.getElementById('ty-list').innerHTML = TY_EDIT.map(function(t, i){
+        return '<div class="ty-row"><input type="color" value="' + esc(t.color) + '" onchange="TY_EDIT[' + i + '].color=this.value">'
+            + '<input type="text" value="' + esc(t.name) + '" oninput="TY_EDIT[' + i + '].name=this.value">'
+            + '<label style="font-size:12px;display:flex;gap:4px;align-items:center;white-space:nowrap"><input type="checkbox"' + (t.last ? ' checked' : '') + ' onchange="TY_EDIT[' + i + '].last=this.checked">' + T('tr_last') + '</label>'
+            + '<button class="btn-sm" onclick="TY_EDIT.splice(' + i + ',1);renderTypes()">✕</button></div>'; }).join('');
+}
+function saveTypes(){
+    fetch('/api/trasy/types', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({types: TY_EDIT.filter(function(t){ return t.name.trim(); })})})
+        .then(function(r){ return r.json(); }).then(function(j){ if (j.ok){ TYPES = j.types; document.getElementById('ty-bg').classList.remove('on'); render(); } });
+}
+(function(){   // ширина списка ↔ карта, запоминается
+    var w = 360; try { w = +localStorage.getItem('ekomat_trasy_side') || 360; } catch (e) {}
+    document.documentElement.style.setProperty('--side', w + 'px');
+    document.addEventListener('DOMContentLoaded', function(){});
+    window.addEventListener('load', function(){
+        var sp = document.getElementById('split'), wrap = document.querySelector('.tr-wrap'), drag = false;
+        sp.addEventListener('mousedown', function(e){ drag = true; sp.classList.add('drag'); e.preventDefault(); });
+        document.addEventListener('mousemove', function(e){ if (!drag) return;
+            var x = Math.max(260, Math.min(e.clientX - wrap.getBoundingClientRect().left, window.innerWidth - 360));
+            document.documentElement.style.setProperty('--side', x + 'px'); });
+        document.addEventListener('mouseup', function(){ if (!drag) return; drag = false; sp.classList.remove('drag');
+            try { localStorage.setItem('ekomat_trasy_side', parseInt(getComputedStyle(document.documentElement).getPropertyValue('--side'))); } catch (e) {}
+            map.invalidateSize(); });
+    });
+})();
+
 function assigned(){ var m = {}; ROUTES.forEach(function(r, i){ r.order_ids.forEach(function(id){ m[id] = i; }); }); return m; }
 function summary(){ var a = assigned(), all = Object.keys(ORD).length, free = all - Object.keys(a).length;
     return all + ' ' + T('tr_orders') + ' · ' + T('tr_free').toLowerCase() + ': ' + free; }
 
+function roadKey(r){ return r.order_ids.map(function(id){ var p = pos(ORD[id]); return p ? p.lat.toFixed(4) + ',' + p.lon.toFixed(4) : ''; }).filter(Boolean).join(';'); }
 function routeStats(r){
     var kg = 0, unk = 0, len = 0, km = 0, prev = {lat:D.depot.lat, lon:D.depot.lon}, min = 0, etas = [], cod = 0;
     var t0 = (r.start_time || '07:00').split(':'); var start = (+t0[0])*60 + (+t0[1]);
+    var road = ROAD[roadKey(r)], leg = 0;
     r.order_ids.forEach(function(id){
         var o = ORD[id]; kg += o.weight; if (o.weight_unknown) unk++; len = Math.max(len, o.max_len_mm);
         if (o.cod) cod += o.total;
         var p = pos(o);
-        if (p){ var d = hav(prev, p)*ROAD; km += d; min += d/SPEED*60; prev = p; }
+        if (p){
+            if (road && road.legs[leg]){ km += road.legs[leg].km; min += road.legs[leg].min; leg++; }
+            else { var d = hav(prev, p)*ROAD_F; km += d; min += d/SPEED*60; }
+            prev = p;
+        }
         etas.push(start + min);
         min += o.greenhouse ? STOP_GH_MIN : STOP_MIN;
     });
-    if (r.order_ids.length){ var back = hav(prev, D.depot)*ROAD; km += back; min += back/SPEED*60; }
-    return {kg:kg, unk:unk, len:len, km:Math.round(km), end:start + min, etas:etas, cod:cod};
+    if (r.order_ids.length){
+        if (road && road.legs[leg]){ km += road.legs[leg].km; min += road.legs[leg].min; }
+        else { var back = hav(prev, D.depot)*ROAD_F; km += back; min += back/SPEED*60; }
+    }
+    return {kg:kg, unk:unk, len:len, km:Math.round(km), end:start + min, etas:etas, cod:cod, road:!!road};
 }
 function hhmm(m){ m = Math.round(m); var h = Math.floor(m/60) % 24, mm = m % 60; return (h<10?'0':'')+h+':'+(mm<10?'0':'')+mm; }
 
 function orderRow(o, idx, ri){
-    var color = ri == null ? '#9ca3af' : COLORS[ri % COLORS.length];
+    var ty = typeOf(o), color = ty.color, ring = ri == null ? 'transparent' : COLORS[ri % COLORS.length];
     var tags = '';
     if (o.priority) tags += '<span class="tg pr">★</span>';
     if (o.cod) tags += '<span class="tg cod">' + T('tr_cod') + ' ' + Math.round(o.total) + ' zł</span>';
@@ -247,11 +321,13 @@ function orderRow(o, idx, ri){
     var pin = (!pos(o) || (o.geo && o.geo.precision !== 'street' && o.geo.precision !== 'manual'))
         ? ' · <a href="#" onclick="event.stopPropagation();startPin(' + o.id + ');return false;">' + T('tr_pin') + '</a>' : '';
     return '<div class="tr-o" onclick="toggle(' + o.id + ')" onmouseenter="hl(' + o.id + ')">'
-        + '<div class="n" style="background:' + color + '">' + (ri == null ? '' : idx + 1) + '</div>'
+        + '<div class="n" style="background:' + color + ';box-shadow:0 0 0 2px ' + ring + '">' + (ri == null ? '' : idx + 1) + '</div>'
         + '<div class="b"><div class="t1"><span class="cl">' + esc(o.name || '—') + '</span>' + tags + '</div>'
         + '<div class="ad">' + esc([o.zip, o.city].filter(Boolean).join(' ')) + (o.street ? ', ' + esc(o.street) : '') + ' · ' + esc(o.source) + ' #' + esc(o.ext) + pin + '</div>'
         + '<div class="ln">' + o.lines.map(esc).join('<br>') + '</div>'
         + (o.comment ? '<div class="ad">💬 ' + esc(o.comment) + '</div>' : '')
+        + '<div style="margin-top:3px"><select class="tr-type" onclick="event.stopPropagation()" onchange="setType(' + o.id + ',this.value)">'
+        + TYPES.map(function(t){ return '<option value="' + esc(t.key) + '"' + (t.key === ty.key ? ' selected' : '') + '>' + esc(t.name) + (t.last ? ' ⇥' : '') + '</option>'; }).join('') + '</select></div>'
         + '</div><div class="r"><span class="kg">' + (o.weight_unknown ? (o.weight ? fmtKg(o.weight) + '+?' : '?') : fmtKg(o.weight)) + ' kg</span>'
         + (o.max_len_mm ? '<span class="ad">' + (o.max_len_mm/1000).toLocaleString('pl-PL') + ' m</span>' : '') + mv + '</div></div>';
 }
@@ -266,7 +342,7 @@ function render(fit){
             + '<input class="nm" value="' + esc(r.name) + '" onclick="event.stopPropagation()" onchange="ROUTES[' + ri + '].name=this.value;dirty(true)">'
             + '<span style="font-size:12px;color:var(--muted)">' + T('tr_start') + ' <input type="time" value="' + esc(r.start_time) + '" onclick="event.stopPropagation()" onchange="ROUTES[' + ri + '].start_time=this.value;dirty(true);render()" style="font:inherit;font-size:12px;border:1px solid var(--line);border-radius:6px;background:var(--input-bg);color:var(--ink);padding:1px 4px;"></span>'
             + '<span class="meta"><b style="color:var(--ink)">' + fmtKg(s.kg) + (s.unk ? '+?' : '') + ' / ' + D.capacity + ' kg</b><br>'
-            + r.order_ids.length + ' ' + T('tr_stops') + ' · ~' + s.km + ' km · ' + T('tr_back') + ' ~' + hhmm(s.end)
+            + r.order_ids.length + ' ' + T('tr_stops') + ' · ' + (s.road ? '' : '~') + s.km + ' km ' + (s.road ? T('tr_road') : T('tr_air')) + ' · ' + T('tr_back') + ' ~' + hhmm(s.end)
             + (s.len ? ' · ' + T('tr_maxlen') + ' ' + (s.len/1000).toLocaleString('pl-PL') + ' m' : '') + '</span></div>'
             + '<div class="tr-kg" style="margin-top:6px"><i class="' + cls + '" style="width:' + pct + '%"></i></div>'
             + (s.kg > D.capacity ? '<div style="color:#dc2626;font-size:12px;padding:0 12px 4px;font-weight:600;">' + T('tr_over') + '</div>' : '');
@@ -294,21 +370,34 @@ function drawMap(fit){
     L.marker([D.depot.lat, D.depot.lon], {icon: L.divIcon({className:'lbl-n', html:'<div style="background:#111;width:28px;height:28px;font-size:14px">⌂</div>', iconSize:[28,28], iconAnchor:[14,14]})})
         .bindTooltip(esc(D.depot.name + ' — ' + D.depot.address)).addTo(layer);
     ROUTES.forEach(function(r, ri){
-        var pts = [[D.depot.lat, D.depot.lon]];
-        r.order_ids.forEach(function(id){ var p = pos(ORD[id]); if (p) pts.push([p.lat, p.lon]); });
-        if (pts.length > 1){ pts.push([D.depot.lat, D.depot.lon]);
-            L.polyline(pts, {color: COLORS[ri % COLORS.length], weight: ri === ACTIVE ? 4 : 2.5, opacity: ri === ACTIVE ? .85 : .5, dashArray: ri === ACTIVE ? null : '6 6'}).addTo(layer); }
+        var key = roadKey(r); if (!key) return;
+        var road = ROAD[key], pts;
+        if (road) pts = road.line;
+        else { pts = [[D.depot.lat, D.depot.lon]];
+            r.order_ids.forEach(function(id){ var p = pos(ORD[id]); if (p) pts.push([p.lat, p.lon]); });
+            pts.push([D.depot.lat, D.depot.lon]); fetchRoad(r); }
+        L.polyline(pts, {color: COLORS[ri % COLORS.length], weight: ri === ACTIVE ? 5 : 3, opacity: ri === ACTIVE ? .85 : .55,
+            dashArray: road ? null : '4 8'}).addTo(layer);
     });
     Object.values(ORD).forEach(function(o){
         var p = pos(o); if (!p) return;
-        var ri = a[o.id], color = ri == null ? '#9ca3af' : COLORS[ri % COLORS.length];
+        var ri = a[o.id], ty = typeOf(o), ring = ri == null ? '#fff' : COLORS[ri % COLORS.length];
         var n = ri == null ? '' : ROUTES[ri].order_ids.indexOf(o.id) + 1;
-        var m = L.marker([p.lat, p.lon], {icon: L.divIcon({className:'lbl-n', html:'<div style="background:' + color + '">' + n + '</div>', iconSize:[24,24], iconAnchor:[12,12]})});
-        m.bindTooltip('<b>' + esc(o.name) + '</b> · ' + fmtKg(o.weight) + (o.weight_unknown ? '+?' : '') + ' kg<br>' + esc(o.zip + ' ' + o.city + ', ' + o.street) + '<br><span style="font-family:monospace;font-size:11px">' + o.lines.map(esc).join('<br>') + '</span>');
+        var m = L.marker([p.lat, p.lon], {icon: L.divIcon({className:'lbl-n', html:'<div style="background:' + ty.color + ';border:3px solid ' + ring + (ri == null ? ';opacity:.85' : '') + '">' + n + '</div>', iconSize:[26,26], iconAnchor:[13,13]})});
+        m.bindTooltip('<b>' + esc(o.name) + '</b> · ' + fmtKg(o.weight) + (o.weight_unknown ? '+?' : '') + ' kg · <span style="color:' + ty.color + '">●</span> ' + esc(ty.name) + '<br>' + esc(o.zip + ' ' + o.city + ', ' + o.street) + '<br><span style="font-family:monospace;font-size:11px">' + o.lines.map(esc).join('<br>') + '</span>');
         m.on('click', function(){ toggle(o.id); });
         m.addTo(layer); MARK[o.id] = m; bounds.push([p.lat, p.lon]);
     });
     if (fit && bounds.length > 1) map.fitBounds(bounds, {padding:[30, 30]});
+}
+function fetchRoad(r){
+    var key = roadKey(r); if (!key || ROAD_BUSY[key]) return; ROAD_BUSY[key] = 1;
+    var c = [[D.depot.lat, D.depot.lon]];
+    r.order_ids.forEach(function(id){ var p = pos(ORD[id]); if (p) c.push([p.lat, p.lon]); });
+    c.push([D.depot.lat, D.depot.lon]);
+    fetch('/api/trasy/road', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({coords:c})})
+        .then(function(x){ return x.json(); }).then(function(j){ if (j.ok){ ROAD[key] = j; render(); } })
+        .catch(function(){});
 }
 function hl(id){ var m = MARK[id]; if (m) m.openTooltip(); }
 
@@ -328,20 +417,42 @@ function delRoute(ri){ if (ROUTES[ri].order_ids.length && !confirm(T('tr_del_q')
 function startPin(id){ PIN_FOR = id; var el = document.getElementById('pin-msg'); el.textContent = T('tr_pin_msg', {name: ORD[id].name}); el.style.display = 'block'; }
 
 /* Порядок: ближайший сосед от склада + 2-opt (по прямой; дорога ≈ ×1,3) */
-function orderIds(ids){
+function orderIdsWith(ids, cost){
     var withP = ids.filter(function(id){ return pos(ORD[id]); }), noP = ids.filter(function(id){ return !pos(ORD[id]); });
-    var left = withP.slice(), cur = D.depot, out = [];
-    while (left.length){ var bi = 0, bd = 1e9;
-        left.forEach(function(id, i){ var d = hav(cur, pos(ORD[id])); if (d < bd){ bd = d; bi = i; } });
-        cur = pos(ORD[left[bi]]); out.push(left.splice(bi, 1)[0]); }
-    var P = function(i){ return i < 0 || i >= out.length ? D.depot : pos(ORD[out[i]]); };
-    for (var it = 0, imp = true; imp && it < 50; it++){ imp = false;
-        for (var i = 0; i < out.length - 1; i++) for (var k = i + 1; k < out.length; k++){
-            var d0 = hav(P(i-1), P(i)) + hav(P(k), P(k+1)), d1 = hav(P(i-1), P(k)) + hav(P(i), P(k+1));
-            if (d1 + 1e-6 < d0){ out = out.slice(0, i).concat(out.slice(i, k+1).reverse(), out.slice(k+1)); imp = true; } } }
-    return out.concat(noP);
+    var norm = withP.filter(function(id){ return !typeOf(ORD[id]).last; }), last = withP.filter(function(id){ return typeOf(ORD[id]).last; });
+    var C = function(a, b){ return cost(a, b); };   // a,b: id или 0 = склад
+    function nn(list, from){ var left = list.slice(), cur = from, out = [];
+        while (left.length){ var bi = 0, bd = 1e12;
+            left.forEach(function(id, i){ var d = C(cur, id); if (d < bd){ bd = d; bi = i; } });
+            cur = left[bi]; out.push(left.splice(bi, 1)[0]); }
+        return out; }
+    function opt(out, before, after){   // 2-opt внутри куска между before и after
+        var P = function(i){ return i < 0 ? before : (i >= out.length ? after : out[i]); };
+        for (var it = 0, imp = true; imp && it < 60; it++){ imp = false;
+            for (var i = 0; i < out.length - 1; i++) for (var k = i + 1; k < out.length; k++){
+                var seg = out.slice(i, k + 1).reverse(), cand = out.slice(0, i).concat(seg, out.slice(k + 1));
+                var tot = function(arr){ var s = 0, prev = before; arr.forEach(function(x){ s += C(prev, x); prev = x; }); return s + C(prev, after); };
+                if (tot(cand) + 1e-6 < tot(out)){ out = cand; imp = true; } } }
+        return out; }
+    var a = opt(nn(norm, 0), 0, last.length ? -1 : 0);
+    var tail = a.length ? a[a.length - 1] : 0;
+    var b = opt(nn(last, tail), tail, 0);
+    return a.concat(b, noP);
 }
-function optimize(ri){ ROUTES[ri].order_ids = orderIds(ROUTES[ri].order_ids); dirty(true); render(); }
+function haversineCost(a, b){ var P = function(x){ return x === 0 || x === -1 ? D.depot : pos(ORD[x]); };
+    return b === -1 ? 0 : hav(P(a), P(b)); }
+function orderIds(ids, done){
+    var pts = ids.filter(function(id){ return pos(ORD[id]); });
+    if (pts.length < 2){ done(orderIdsWith(ids, haversineCost)); return; }
+    var coords = [[D.depot.lat, D.depot.lon]].concat(pts.map(function(id){ var p = pos(ORD[id]); return [p.lat, p.lon]; }));
+    var idx = {0:0}; pts.forEach(function(id, i){ idx[id] = i + 1; });
+    fetch('/api/trasy/matrix', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({coords:coords})})
+        .then(function(r){ return r.json(); }).then(function(j){
+            if (!j.ok) throw 0;
+            done(orderIdsWith(ids, function(a, b){ return b === -1 ? 0 : j.min[idx[a]][idx[b]]; }));
+        }).catch(function(){ done(orderIdsWith(ids, haversineCost)); });
+}
+function optimize(ri){ orderIds(ROUTES[ri].order_ids, function(o){ ROUTES[ri].order_ids = o; dirty(true); render(); }); }
 
 /* Авторазбивка: сектора вокруг склада, рейс до 97% грузоподъёмности, внутри — оптимальный порядок */
 function autoPlan(){
@@ -358,9 +469,10 @@ function autoPlan(){
     list.forEach(function(o){ if (cur.length && kg + o.weight > cap){ routes.push(cur); cur = []; kg = 0; } cur.push(o.id); kg += o.weight; });
     if (cur.length) routes.push(cur);
     var keepStart = ROUTES[0] ? ROUTES[0].start_time : '07:00';
-    ROUTES = routes.map(function(ids, i){ return {name: T('tr_route') + ' ' + (i + 1), order_ids: orderIds(ids), start_time: keepStart}; });
+    ROUTES = routes.map(function(ids, i){ return {name: T('tr_route') + ' ' + (i + 1), order_ids: ids, start_time: keepStart}; });
     if (!ROUTES.length) ROUTES.push({name: T('tr_route') + ' 1', order_ids: [], start_time: keepStart});
     ACTIVE = 0; dirty(true); render(true);
+    ROUTES.forEach(function(r, i){ orderIds(r.order_ids, function(o){ r.order_ids = o; render(); }); });
 }
 
 function gmaps(ri){

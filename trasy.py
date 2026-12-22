@@ -28,6 +28,14 @@ DEPOT = {"name": "Magazyn Kępina", "address": "Kępina 5B, 05-600 Kępina",
 CAPACITY_KG = 1500
 UA = "EKOMAT-panel/1.0 (trasy; ekomat.bd-subbota.info)"
 
+# Типы заказов на карте (цвет точки). Логист сам добавляет/меняет; «last» — только в конец рейса.
+DEFAULT_TYPES = [
+    {"key": "szkl", "name": "Szklarnia", "color": "#16a34a", "last": False},
+    {"key": "poli", "name": "Poliwęglan / akcesoria", "color": "#2563eb", "last": False},
+    {"key": "koniec", "name": "Tylko na koniec trasy", "color": "#dc2626", "last": True},
+]
+ROUTER = "https://routing.openstreetmap.de/routed-car"
+
 # Сколько дней назад смотреть невыгруженные заказы
 PENDING_DAYS = 45
 EXCLUDE_STATUS = r"(cancel|anul|refund|zwrot|fail|payment_error)"
@@ -51,6 +59,13 @@ async def init_tables(conn):
             order_ids  INTEGER[] DEFAULT '{}',
             start_time VARCHAR(5) DEFAULT '07:00',
             created_by VARCHAR(200) DEFAULT '',
+            updated_at TIMESTAMP DEFAULT NOW()
+        )""")
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS trasy_order_meta (
+            order_id   INTEGER PRIMARY KEY,
+            type_key   VARCHAR(40) DEFAULT '',
+            updated_by VARCHAR(200) DEFAULT '',
             updated_at TIMESTAMP DEFAULT NOW()
         )""")
     # Право «trasy»: один раз выдаём тем, кто сейчас выгружает заказы (логист)
@@ -171,6 +186,12 @@ async def trasy_orders(request: Request, day: str = None):
                 "created": (r["external_created"] or r["created_at"]).isoformat() if (r["external_created"] or r["created_at"]) else "",
                 "geo": None,
             })
+        meta = {r["order_id"]: r["type_key"] for r in await conn.fetch(
+            "SELECT order_id, type_key FROM trasy_order_meta WHERE order_id = ANY($1::int[])",
+            [o["id"] for o in out])}
+        for o in out:
+            o["type"] = meta.get(o["id"]) or ""
+        types = await _get_types(conn)
         if keys:
             geo = await conn.fetch("SELECT key, lat, lon, precision FROM geocode_cache WHERE key = ANY($1)",
                                    list(set(keys.values())))
@@ -180,7 +201,7 @@ async def trasy_orders(request: Request, day: str = None):
                 if x:
                     o["geo"] = {"lat": x["lat"], "lon": x["lon"], "precision": x["precision"]} if x["lat"] else {"fail": True}
     return JSONResponse({
-        "day": d.isoformat(), "depot": DEPOT, "capacity": CAPACITY_KG, "orders": out,
+        "day": d.isoformat(), "depot": DEPOT, "capacity": CAPACITY_KG, "orders": out, "types": types,
         "routes": [{"id": r["id"], "name": r["name"], "order_ids": list(r["order_ids"] or []),
                     "start_time": r["start_time"] or "07:00"} for r in routes],
     })
@@ -315,3 +336,143 @@ async def trasy_save(request: Request):
                     "INSERT INTO trasy_routes (day, name, order_ids, start_time, created_by) VALUES ($1,$2,$3,$4,$5)",
                     d, str(r.get("name") or "")[:100], ids, st, email)
     return JSONResponse({"ok": True})
+
+
+async def _get_types(conn):
+    raw = await conn.fetchval("SELECT value FROM app_settings WHERE key='trasy:types'")
+    try:
+        t = json.loads(raw) if raw else None
+    except Exception:
+        t = None
+    return t if isinstance(t, list) and t else DEFAULT_TYPES
+
+
+@router.post("/api/trasy/types")
+async def trasy_types(request: Request):
+    """Список типов целиком: [{key, name, color, last}]."""
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "trasy"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
+    body = await request.json()
+    out = []
+    for t in (body.get("types") or [])[:20]:
+        key = re.sub(r"[^a-z0-9_-]", "", str(t.get("key") or "").lower())[:40]
+        name = str(t.get("name") or "").strip()[:60]
+        color = str(t.get("color") or "#6b7280")
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            color = "#6b7280"
+        if key and name:
+            out.append({"key": key, "name": name, "color": color, "last": bool(t.get("last"))})
+    if not out:
+        out = DEFAULT_TYPES
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        await conn.execute("INSERT INTO app_settings (key, value, updated_at) VALUES ('trasy:types', $1, NOW()) "
+                           "ON CONFLICT (key) DO UPDATE SET value=$1, updated_at=NOW()", json.dumps(out, ensure_ascii=False))
+    return JSONResponse({"ok": True, "types": out})
+
+
+@router.post("/api/trasy/order-type")
+async def trasy_order_type(request: Request):
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "trasy"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
+    try:
+        body = await request.json()
+        oid = int(body["id"])
+    except Exception:
+        return JSONResponse({"ok": False, "error": "bad input"}, status_code=400)
+    key = re.sub(r"[^a-z0-9_-]", "", str(body.get("type") or "").lower())[:40]
+    email = user.get("email", "") if isinstance(user, dict) else ""
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO trasy_order_meta (order_id, type_key, updated_by, updated_at) VALUES ($1,$2,$3,NOW()) "
+            "ON CONFLICT (order_id) DO UPDATE SET type_key=$2, updated_by=$3, updated_at=NOW()", oid, key, email)
+    return JSONResponse({"ok": True})
+
+
+# ── Дороги: OSRM (routing.openstreetmap.de), с кэшем и не чаще 1 запроса в секунду ──
+_road_cache = {}
+_road_lock = asyncio.Lock()
+_road_last = [0.0]
+
+
+def _coords(body):
+    pts = []
+    for p in (body.get("coords") or [])[:80]:
+        try:
+            lat, lon = float(p[0]), float(p[1])
+        except Exception:
+            continue
+        pts.append(f"{lon:.5f},{lat:.5f}")
+    return pts
+
+
+async def _osrm(path, params):
+    key = path + "?" + "&".join(f"{k}={v}" for k, v in sorted(params.items()))
+    if key in _road_cache:
+        return _road_cache[key]
+    async with _road_lock:
+        wait = 1.05 - (time.monotonic() - _road_last[0])
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _road_last[0] = time.monotonic()
+        async with aiohttp.ClientSession() as s:
+            async with s.get(ROUTER + path, params=params, headers={"User-Agent": UA},
+                             timeout=aiohttp.ClientTimeout(total=25)) as r:
+                if r.status != 200:
+                    return None
+                j = await r.json()
+    if j.get("code") != "Ok":
+        return None
+    if len(_road_cache) > 500:
+        _road_cache.clear()
+    _road_cache[key] = j
+    return j
+
+
+@router.post("/api/trasy/road")
+async def trasy_road(request: Request):
+    """Маршрут по дорогам через точки по порядку: линия, км, время в пути по отрезкам."""
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "trasy"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
+    pts = _coords(await request.json())
+    if len(pts) < 2:
+        return JSONResponse({"ok": False})
+    try:
+        j = await _osrm("/route/v1/driving/" + ";".join(pts),
+                        {"overview": "full", "geometries": "geojson"})
+    except Exception as e:
+        print(f"[trasy] road: {e}")
+        j = None
+    if not j:
+        return JSONResponse({"ok": False})
+    r = j["routes"][0]
+    line = [[round(c[1], 5), round(c[0], 5)] for c in r["geometry"]["coordinates"]]
+    if len(line) > 3000:
+        step = len(line) // 3000 + 1
+        line = line[::step] + [line[-1]]
+    return JSONResponse({"ok": True, "km": round(r["distance"] / 1000, 1), "min": round(r["duration"] / 60),
+                         "legs": [{"km": round(x["distance"] / 1000, 1), "min": round(x["duration"] / 60)}
+                                  for x in r["legs"]], "line": line})
+
+
+@router.post("/api/trasy/matrix")
+async def trasy_matrix(request: Request):
+    """Время в пути между всеми точками (минуты) — для расстановки порядка по дорогам."""
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "trasy"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
+    pts = _coords(await request.json())
+    if len(pts) < 2:
+        return JSONResponse({"ok": False})
+    try:
+        j = await _osrm("/table/v1/driving/" + ";".join(pts), {"annotations": "duration"})
+    except Exception as e:
+        print(f"[trasy] matrix: {e}")
+        j = None
+    if not j:
+        return JSONResponse({"ok": False})
+    return JSONResponse({"ok": True, "min": [[round((x or 0) / 60, 1) for x in row] for row in j["durations"]]})
