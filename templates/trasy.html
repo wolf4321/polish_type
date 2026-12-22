@@ -207,6 +207,7 @@ function initMap(){
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 18,
         attribution: '&copy; OpenStreetMap'}).addTo(map);
     layer = L.layerGroup().addTo(map);
+    map.on('zoomstart movestart', closeTips);
     map.on('click', function(e){
         if (PIN_FOR == null) return;
         var id = PIN_FOR; PIN_FOR = null; document.getElementById('pin-msg').style.display = 'none';
@@ -320,7 +321,7 @@ function orderRow(o, idx, ri){
         + '<button title="↓" onclick="event.stopPropagation();moveStop(' + ri + ',' + idx + ',1)">↓</button></div>';
     var pin = (!pos(o) || (o.geo && o.geo.precision !== 'street' && o.geo.precision !== 'manual'))
         ? ' · <a href="#" onclick="event.stopPropagation();startPin(' + o.id + ');return false;">' + T('tr_pin') + '</a>' : '';
-    return '<div class="tr-o" onclick="toggle(' + o.id + ')" onmouseenter="hl(' + o.id + ')">'
+    return '<div class="tr-o" onclick="toggle(' + o.id + ')" onmouseenter="hl(' + o.id + ')" onmouseleave="closeTips()">'
         + '<div class="n" style="background:' + color + ';box-shadow:0 0 0 2px ' + ring + '">' + (ri == null ? '' : idx + 1) + '</div>'
         + '<div class="b"><div class="t1"><span class="cl">' + esc(o.name || '—') + '</span>' + tags + '</div>'
         + '<div class="ad">' + esc([o.zip, o.city].filter(Boolean).join(' ')) + (o.street ? ', ' + esc(o.street) : '') + ' · ' + esc(o.source) + ' #' + esc(o.ext) + pin + '</div>'
@@ -384,7 +385,7 @@ function drawMap(fit){
         var ri = a[o.id], ty = typeOf(o), ring = ri == null ? '#fff' : COLORS[ri % COLORS.length];
         var n = ri == null ? '' : ROUTES[ri].order_ids.indexOf(o.id) + 1;
         var m = L.marker([p.lat, p.lon], {icon: L.divIcon({className:'lbl-n', html:'<div style="background:' + ty.color + ';border:3px solid ' + ring + (ri == null ? ';opacity:.85' : '') + '">' + n + '</div>', iconSize:[26,26], iconAnchor:[13,13]})});
-        m.bindTooltip('<b>' + esc(o.name) + '</b> · ' + fmtKg(o.weight) + (o.weight_unknown ? '+?' : '') + ' kg · <span style="color:' + ty.color + '">●</span> ' + esc(ty.name) + '<br>' + esc(o.zip + ' ' + o.city + ', ' + o.street) + '<br><span style="font-family:monospace;font-size:11px">' + o.lines.map(esc).join('<br>') + '</span>');
+        m.bindTooltip((n ? n + '. ' : '') + '<b>' + esc(o.name || '—') + '</b> · ' + fmtKg(o.weight) + (o.weight_unknown ? '+?' : '') + ' kg<br>' + esc(o.zip + ' ' + o.city), {direction:'top', offset:[0,-12]});
         m.on('click', function(){ toggle(o.id); });
         m.addTo(layer); MARK[o.id] = m; bounds.push([p.lat, p.lon]);
     });
@@ -399,7 +400,8 @@ function fetchRoad(r){
         .then(function(x){ return x.json(); }).then(function(j){ if (j.ok){ ROAD[key] = j; render(); } })
         .catch(function(){});
 }
-function hl(id){ var m = MARK[id]; if (m) m.openTooltip(); }
+function closeTips(){ Object.values(MARK).forEach(function(m){ m.closeTooltip(); }); }
+function hl(id){ closeTips(); var m = MARK[id]; if (m) m.openTooltip(); }
 
 function setActive(ri){ ACTIVE = ri; render(); }
 function toggle(id){
