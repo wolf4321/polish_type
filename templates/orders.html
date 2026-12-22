@@ -530,6 +530,7 @@
     <div class="nav-links">
         {% if user and 'dashboard' in (user.permissions or '').split(',') %}<a href="/" data-i18n="nav_dash">Pulpit</a>{% endif %}
         <a href="/orders" class="active" data-i18n="nav_orders">Zamówienia</a>
+        {% if user and 'trasy' in (user.permissions or '').split(',') %}<a href="/trasy" data-i18n="nav_trasy">Trasy</a>{% endif %}
         {% if user and 'products' in (user.permissions or '').split(',') %}<a href="/products" data-i18n="nav_products">Katalog</a>{% endif %}
         {% if user and ('assistant_kb' in (user.permissions or '').split(',') or 'manage_users' in (user.permissions or '').split(',')) %}<a href="/assistant" data-i18n="nav_assistant">Asystent</a>{% endif %}
         {% if user and 'manage_users' in (user.permissions or '').split(',') %}<a href="/admin/users" data-i18n="nav_users">Użytkownicy</a>{% endif %}
@@ -1061,6 +1062,7 @@
             logout: 'Wyloguj',
             nav_dash: 'Pulpit',
             nav_orders: 'Zamówienia',
+            nav_trasy: 'Trasy',
             nav_users: 'Użytkownicy',
             click_to_edit: 'Kliknij, aby edytować',
             comment_prompt: 'Komentarz:',
@@ -1300,6 +1302,7 @@
             logout: 'Выход',
             nav_dash: 'Сводка',
             nav_orders: 'Заказы',
+            nav_trasy: 'Маршруты',
             nav_users: 'Пользователи',
             click_to_edit: 'Нажмите для редактирования',
             comment_prompt: 'Комментарий:',

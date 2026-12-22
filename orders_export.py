@@ -18,7 +18,7 @@ from main import (  # noqa: E402 — модуль подключается в к
     json,
     log_action,
 )
-from short_names import short_line as _short_line  # noqa: E402
+from short_names import short_line as _short_line, tasma_suffix as _tasma_suffix  # noqa: E402
 
 router = APIRouter()
 
@@ -195,7 +195,7 @@ async def export_orders(
                 product_parts.append(item_name)
             else:
                 product_parts.append(f"{item_qty}szt {item_name}")
-            short_parts.append(_short_line(item_qty, item_name) if not _re_qty.match(r'^\d+\s*szt\b', item_name, _re_qty.IGNORECASE) else item_name)
+            short_parts.append(_short_line(item_qty, item_name) + _tasma_suffix(item_name, src_lower) if not _re_qty.match(r'^\d+\s*szt\b', item_name, _re_qty.IGNORECASE) else item_name)
 
             # Price formula: "qty*price" or just "price" if qty==1
             brutto_int = int(brutto_per_unit) if brutto_per_unit == int(brutto_per_unit) else brutto_per_unit

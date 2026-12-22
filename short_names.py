@@ -192,3 +192,48 @@ def short_line(qty, name: str) -> str:
     except (TypeError, ValueError):
         q = 1
     return f"{q}szt {short_name(name)}"
+
+
+# ── Taśma do szklarni (логист, 22.12.2026) ──
+# К теплице идёт лента. Свои сайты и телефон (oteko, dobraszklarnia, cieplarnia, ручные) —
+# «tasma zestawN», N = длина теплицы с шагом 2 м (3x4 → 4, 3,5x8 → 8, 3x5 → 6).
+# Allegro, Erli и другие площадки — просто «tasma».
+OWN_SOURCES = {"oteko", "dobraszklarnia", "cieplarnia", "manual"}
+_GH_DIMS = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*m?\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*m?(?![\d])", re.I)
+
+
+def greenhouse_length(name: str):
+    """Длина теплицы в метрах из названия или None, если это не теплица."""
+    n = name or ""
+    low = n.lower()
+    if re.search(r"z[lł]\b|pln|\+", low):
+        return None                       # ручной текст менеджера с ценами — не трогаем
+    if "szklarn" not in low and not re.search(r"[sś]cian|tunel|wysok", low):
+        return None
+    for m in _GH_DIMS.finditer(n):
+        a, b = _num(m.group(1)), _num(m.group(2))
+        if 1 <= a <= 12 and 1 <= b <= 20:      # 40x20 (профиль) и 3000x2100 (лист) не подходят
+            return max(a, b)
+    return None
+
+
+def tasma_suffix(name: str, source: str) -> str:
+    L = greenhouse_length(name)
+    if L is None:
+        return ""
+    if (source or "") in OWN_SOURCES:
+        n = int(-(-L // 2) * 2)          # вверх до чётного: 4→4, 5→6, 8→8
+        return f" - tasma zestaw{max(n, 2)}"
+    return " - tasma"
+
+
+def order_short_lines(items, source: str):
+    """Короткие строки заказа для склада/водителя: «1szt LUX 3x4 6mm - tasma zestaw4»."""
+    out = []
+    for it in items or []:
+        name = it.get("full_name") or it.get("name") or ""
+        if re.match(r"^\d+\s*szt\b", name, re.I):
+            out.append(name)
+            continue
+        out.append(short_line(it.get("qty", 1), name) + tasma_suffix(name, source))
+    return out

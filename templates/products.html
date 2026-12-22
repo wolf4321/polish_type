@@ -79,6 +79,7 @@
     <div class="nav-links">
         {% if user and 'dashboard' in (user.permissions or '').split(',') %}<a href="/" data-i18n="nav_dash">Pulpit</a>{% endif %}
         {% if user and 'orders' in (user.permissions or '').split(',') %}<a href="/orders" data-i18n="nav_orders">Zamówienia</a>{% endif %}
+        {% if user and 'trasy' in (user.permissions or '').split(',') %}<a href="/trasy" data-i18n="nav_trasy">Trasy</a>{% endif %}
         <a href="/products" class="active" data-i18n="nav_products">Katalog</a>
         {% if user and ('assistant_kb' in (user.permissions or '').split(',') or 'manage_users' in (user.permissions or '').split(',')) %}<a href="/assistant" data-i18n="nav_assistant">Asystent</a>{% endif %}
         {% if user and 'manage_users' in (user.permissions or '').split(',') %}<a href="/admin/users" data-i18n="nav_users">Użytkownicy</a>{% endif %}
@@ -206,7 +207,7 @@
 <script>
 EKOMAT.extend({
   pl:{
-    nav_dash:'Pulpit', nav_orders:'Zamówienia', nav_users:'Użytkownicy', nav_products:'Katalog',nav_assistant:'Asystent', logout:'Wyloguj',
+    nav_dash:'Pulpit', nav_orders:'Zamówienia', nav_trasy:'Trasy', nav_users:'Użytkownicy', nav_products:'Katalog',nav_assistant:'Asystent', logout:'Wyloguj',
     pr_title:'Katalog produktów', pr_sub:'Nazwy, kody EAN i waga — z nich składają się zamówienia',
     pr_only_nw:'Tylko bez wagi',
     pr_add:'+ Dodaj produkt', pr_search:'Szukaj: nazwa lub kod', pr_show_off:'Pokaż ukryte',
@@ -233,7 +234,7 @@ EKOMAT.extend({
     ul_auto_q:'Powiązać automatycznie pozycje oznaczone „pewne”? Liczba:', ul_auto_done:'Powiązano pozycji: {n}. Zaktualizowano zamówień: {o}.'
   },
   ru:{
-    nav_dash:'Сводка', nav_orders:'Заказы', nav_users:'Пользователи', nav_products:'Каталог',nav_assistant:'Помощник', logout:'Выйти',
+    nav_dash:'Сводка', nav_orders:'Заказы', nav_trasy:'Маршруты', nav_users:'Пользователи', nav_products:'Каталог',nav_assistant:'Помощник', logout:'Выйти',
     pr_title:'Каталог товаров', pr_sub:'Названия, коды EAN и вес — из них собираются заказы',
     pr_only_nw:'Только без веса',
     pr_add:'+ Добавить товар', pr_search:'Поиск: название или код', pr_show_off:'Показать скрытые',

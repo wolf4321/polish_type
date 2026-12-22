@@ -41,6 +41,7 @@
     <div class="nav-links">
         {% if user and 'dashboard' in (user.permissions or '').split(',') %}<a href="/" data-i18n="nav_dash">Pulpit</a>{% endif %}
         {% if user and 'orders' in (user.permissions or '').split(',') %}<a href="/orders" data-i18n="nav_orders">Zamówienia</a>{% endif %}
+        {% if user and 'trasy' in (user.permissions or '').split(',') %}<a href="/trasy" data-i18n="nav_trasy">Trasy</a>{% endif %}
         {% if user and 'products' in (user.permissions or '').split(',') %}<a href="/products" data-i18n="nav_products">Katalog</a>{% endif %}
         <a href="/assistant" class="active" data-i18n="nav_assistant">Asystent</a>
         {% if user and 'manage_users' in (user.permissions or '').split(',') %}<a href="/admin/users" data-i18n="nav_users">Użytkownicy</a>{% endif %}
@@ -98,12 +99,12 @@
 <script src="/static/i18n.js"></script>
 <script>
 EKOMAT.extend({
-  pl:{nav_dash:'Pulpit',nav_orders:'Zamówienia',nav_products:'Katalog',nav_assistant:'Asystent',nav_users:'Użytkownicy',logout:'Wyloguj',
+  pl:{nav_dash:'Pulpit',nav_orders:'Zamówienia', nav_trasy:'Trasy',nav_products:'Katalog',nav_assistant:'Asystent',nav_users:'Użytkownicy',logout:'Wyloguj',
       kb_title:'Asystent — baza wiedzy',kb_sub:'Czego asystent nie wiedział i czego się nauczył',kb_add:'+ Dodaj odpowiedź',
       st_total:'Pytań (30 dni)',st_ans:'Z odpowiedzią',kb_unknown:'Bez odpowiedzi / 👎',kb_search:'Szukaj w bazie',
       kb_q:'Pytanie (jak zapytają ludzie)',kb_a:'Odpowiedź',kb_on:'Aktywna',cancel:'Anuluj',save:'Zapisz',
       kb_new:'Nowa odpowiedź',kb_edit:'Edycja odpowiedzi',kb_none:'Wszystko z odpowiedzią 🎉',kb_by:'dodał',kb_off:'wyłączona'},
-  ru:{nav_dash:'Сводка',nav_orders:'Заказы',nav_products:'Каталог',nav_assistant:'Помощник',nav_users:'Пользователи',logout:'Выйти',
+  ru:{nav_dash:'Сводка',nav_orders:'Заказы', nav_trasy:'Маршруты',nav_products:'Каталог',nav_assistant:'Помощник',nav_users:'Пользователи',logout:'Выйти',
       kb_title:'Помощник — база знаний',kb_sub:'Чего помощник не знал и чему научился',kb_add:'+ Добавить ответ',
       st_total:'Вопросов (30 дней)',st_ans:'С ответом',kb_unknown:'Без ответа / 👎',kb_search:'Поиск по базе',
       kb_q:'Вопрос (как спросят люди)',kb_a:'Ответ',kb_on:'Активен',cancel:'Отмена',save:'Сохранить',

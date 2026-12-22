@@ -774,6 +774,13 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             print(f"[startup] миграция часового пояса не удалась: {e}")
 
+        # Trasy (лист логиста): свои таблицы + право «trasy» тем, кто выгружает заказы
+        try:
+            import trasy as _trasy
+            await _trasy.init_tables(conn)
+        except Exception as e:
+            print(f"[startup] trasy: {e}")
+
         # Телефоны в один формат с кодом страны (03.12.2026, v2). Старые значения — в phone_backup_20261203b (на случай отката).
         try:
             done = await conn.fetchval(
@@ -3035,3 +3042,7 @@ app.include_router(manual_orders.router)
 # Цены oteko.pl → каталог (для ручных заказов). Раз в день в 04:40; /admin/oteko-prices?dry=1 — проверка
 import oteko_prices  # noqa: E402
 app.include_router(oteko_prices.router)
+
+# Trasy — рабочий лист логиста с картой (22.12.2026)
+import trasy  # noqa: E402
+app.include_router(trasy.router)

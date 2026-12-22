@@ -43,6 +43,7 @@
     <div class="nav-links">
         {% if user and 'dashboard' in (user.permissions or '').split(',') %}<a href="/" data-i18n="nav_dash">Pulpit</a>{% endif %}
         {% if user and 'orders' in (user.permissions or '').split(',') %}<a href="/orders" data-i18n="nav_orders">Zamówienia</a>{% endif %}
+        {% if user and 'trasy' in (user.permissions or '').split(',') %}<a href="/trasy" data-i18n="nav_trasy">Trasy</a>{% endif %}
         {% if user and 'products' in (user.permissions or '').split(',') %}<a href="/products" data-i18n="nav_products">Katalog</a>{% endif %}
         {% if user and ('assistant_kb' in (user.permissions or '').split(',') or 'manage_users' in (user.permissions or '').split(',')) %}<a href="/assistant" data-i18n="nav_assistant">Asystent</a>{% endif %}
         <a href="/admin/users" class="active" data-i18n="nav_users">Użytkownicy</a>
@@ -283,7 +284,7 @@
 <script>
 EKOMAT.extend({
   pl:{
-    nav_dash:'Pulpit', nav_orders:'Zamówienia', nav_users:'Użytkownicy', logout:'Wyloguj',
+    nav_dash:'Pulpit', nav_orders:'Zamówienia', nav_trasy:'Trasy', nav_users:'Użytkownicy', logout:'Wyloguj',
     u_title:'Użytkownicy', u_sub:'Dostęp do panelu i uprawnienia', u_add:'+ Dodaj użytkownika',
     th_user:'Użytkownik', th_perms:'Uprawnienia', th_status:'Status',
     th_login:'Ostatnie logowanie', th_actions:'Akcje',
@@ -330,7 +331,7 @@ EKOMAT.extend({
     gd_ask:'Odłączyć Google Drive? Kopie na Dysku zostaną.'
   },
   ru:{
-    nav_dash:'Сводка', nav_orders:'Заказы', nav_users:'Пользователи', logout:'Выйти',
+    nav_dash:'Сводка', nav_orders:'Заказы', nav_trasy:'Маршруты', nav_users:'Пользователи', logout:'Выйти',
     u_title:'Пользователи', u_sub:'Доступ к панели и права', u_add:'+ Добавить пользователя',
     th_user:'Пользователь', th_perms:'Права', th_status:'Статус',
     th_login:'Последний вход', th_actions:'Действия',

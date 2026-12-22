@@ -49,6 +49,7 @@ ALL_PERMISSIONS = [
     ("add_orders",    "Dodawanie zamówień",     "Może dodawać zamówienia ręcznie"),
     ("edit_comments", "Edycja komentarzy",      "Może edytować komentarze"),
     ("mark_delivery", "Oznaczanie dostawy",     "Może oznaczać zamówienia jako dostarczone"),
+    ("trasy",         "Trasy (logistyka)",      "Planuje trasy dostaw na mapie: rejsy, kolejność, lista dla kierowcy, SMS"),
     ("products",      "Katalog produktów",      "Może edytować katalog: nazwy, kody EAN, wagę"),
     ("assistant_kb",  "Baza wiedzy asystenta",  "Może edytować odpowiedzi asystenta i widzi pytania bez odpowiedzi"),
     ("ksiegowosc",    "Księgowość (paragony)",  "Może odhaczać w kolumnie Księgowość, że paragon/faktura jest nabita"),

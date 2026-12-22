@@ -23,6 +23,7 @@
     <div class="nav-links">
         <a href="/" class="active" data-i18n="nav_dash">Pulpit</a>
         {% if user and 'orders' in (user.permissions or '').split(',') %}<a href="/orders" data-i18n="nav_orders">Zamówienia</a>{% endif %}
+        {% if user and 'trasy' in (user.permissions or '').split(',') %}<a href="/trasy" data-i18n="nav_trasy">Trasy</a>{% endif %}
         {% if user and 'products' in (user.permissions or '').split(',') %}<a href="/products" data-i18n="nav_products">Katalog</a>{% endif %}
         {% if user and ('assistant_kb' in (user.permissions or '').split(',') or 'manage_users' in (user.permissions or '').split(',')) %}<a href="/assistant" data-i18n="nav_assistant">Asystent</a>{% endif %}
         {% if user and 'manage_users' in (user.permissions or '').split(',') %}<a href="/admin/users" data-i18n="nav_users">Użytkownicy</a>{% endif %}
@@ -198,7 +199,7 @@
 <script src="/static/i18n.js"></script>
 <script>
 EKOMAT.extend({
-  pl:{nav_dash:'Pulpit',nav_orders:'Zamówienia',nav_users:'Użytkownicy',nav_products:'Katalog',nav_assistant:'Asystent',logout:'Wyloguj',
+  pl:{nav_dash:'Pulpit',nav_orders:'Zamówienia', nav_trasy:'Trasy',nav_users:'Użytkownicy',nav_products:'Katalog',nav_assistant:'Asystent',logout:'Wyloguj',
       dashboard:'Pulpit',subtitle:'Sprzedaż we wszystkich kanałach',all_sources:'Wszystkie źródła',
       src_manual:'Ręczne',apply:'Zastosuj',loading:'Ładowanie...',
       chart_title:'Zamówienia i przychód dziennie',revenue:'Przychód',orders:'Zamówienia',
@@ -223,7 +224,7 @@ EKOMAT.extend({
       ch_allegro:'Allegro',ch_erli:'Erli',ch_manual:'Ręczne (telefon / e-mail)',
       roas_note:'ROAS Google — tylko zamówienia z kliknięcia w reklamę Google. ROAS sklepu — cała sprzedaż sklepu / wydatki. * — niepełne dane (zamówienia sprzed trackera bez źródła).',
       no_src:'brak danych',partial_tip:'Niepełne: {p}% zamówień sklepu bez źródła (sprzed trackera). Wybierz okres od 02.12.2026.',no_src_tip:'Sklep nie zapisywał źródła zamówień. Tracker działa od 02.12.2026 — nowe zamówienia będą miały źródło.'},
-  ru:{nav_dash:'Панель',nav_orders:'Заказы',nav_users:'Пользователи',nav_products:'Каталог',nav_assistant:'Помощник',logout:'Выйти',
+  ru:{nav_dash:'Панель',nav_orders:'Заказы', nav_trasy:'Маршруты',nav_users:'Пользователи',nav_products:'Каталог',nav_assistant:'Помощник',logout:'Выйти',
       dashboard:'Панель',subtitle:'Продажи по всем каналам',all_sources:'Все источники',
       src_manual:'Вручную',apply:'Применить',loading:'Загрузка...',
       chart_title:'Заказы и выручка по дням',revenue:'Выручка',orders:'Заказы',
