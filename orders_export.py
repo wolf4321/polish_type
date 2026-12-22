@@ -113,9 +113,9 @@ async def export_orders(
     headers = [
         "Data", "Konfiguracja", "Cena brutto szt.", "Wartość brutto",
         "Dostawa", "Razem zamówienie", "Status", "Płatność",
-        "Produkt", "Telefon", "Adres", "NIP", "Dane do faktury", "Komentarz",
+        "Produkt (krótko)", "Telefon", "Adres", "NIP", "Dane do faktury", "Komentarz",
         "Nr zamówienia", "Źródło", "Konto", "Klient", "Waga (kg)",
-        "Produkt (krótko)",
+        "Produkt",
     ]
     header_font = Font(name="Arial", bold=True, color="FFFFFF", size=11)
     header_fill = PatternFill("solid", fgColor="1a1a2e")
@@ -222,7 +222,7 @@ async def export_orders(
             total_val,                                      # Razem zamówienie
             status_pl,                                      # Status
             r.get("payment_method") or "",                  # Płatność
-            product_str,                                    # Produkt (concatenated)
+            " / ".join(short_parts),                        # Produkt (krótko)
             r["customer_phone"] or "",                      # Telefon
             addr_str,                                       # Adres
             r.get("invoice_nip") or "",                     # NIP
@@ -233,7 +233,7 @@ async def export_orders(
             r.get("seller_account") or "",                  # Konto
             r.get("customer_name") or "",                   # Klient
             float(r["weight_kg"]) if r.get("weight_kg") is not None else "",  # Waga (kg)
-            " / ".join(short_parts),                        # Produkt (krótko)
+            product_str,                                    # Produkt (concatenated)
         ]
 
         for col_idx, val in enumerate(row_data, 1):

@@ -51,6 +51,16 @@ def _codes_of(item: dict) -> set:
     return out
 
 
+def _internal(woo_id) -> str:
+    """Внутренний код позиции oteko в каталоге панели (по id товара/вариации в WooCommerce)."""
+    return f"OTK-{woo_id}"
+
+
+_SKIP_IMPORT = re.compile(r"szklarn|komorow|\blit[ya]\b|p[lł]yt", re.I)
+_ACCESSORY = re.compile(r"profil|ta[sś]m|podk[lł]ad|wkr[eę]t|uszczel|z[lł][aą]cz|listw|ceownik|k[aą]townik|"
+                        r"zaśle|zasle|klej|silikon|uchwyt|kolan|rynn|zawias|klamk", re.I)
+
+
 async def _get_all(session, url, params):
     items, page = [], 1
     while True:
@@ -79,11 +89,13 @@ async def fetch_offers():
                 for v in vars_:
                     attrs = " ".join(str(a.get("option") or "") for a in v.get("attributes") or [])
                     offers.append({"id": v["id"], "name": f"{p.get('name', '')} {attrs}".strip(),
-                                   "price": v.get("price"), "codes": _codes_of(v) | set()})
+                                   "price": v.get("price"), "codes": _codes_of(v) | {_internal(v["id"])},
+                                   "weight": v.get("weight") or p.get("weight")})
                 await asyncio.sleep(0.2)
             else:
                 offers.append({"id": p["id"], "name": p.get("name", ""),
-                               "price": p.get("price"), "codes": _codes_of(p)})
+                               "price": p.get("price"), "codes": _codes_of(p) | {_internal(p["id"])},
+                               "weight": p.get("weight")})
     return offers
 
 
@@ -137,6 +149,79 @@ async def run(dry: bool = False):
         return {"ok": False, "error": str(e)[:300]}
     finally:
         _STATE["running"] = False
+
+
+def _is_accessory(name: str) -> bool:
+    """Листы и теплицы в каталоге уже есть под своими названиями — их не дублируем."""
+    if _ACCESSORY.search(name or ""):
+        return True
+    return not _SKIP_IMPORT.search(name or "")
+
+
+async def import_unmatched(dry: bool = True):
+    """Аксессуары oteko, которых нет в каталоге → новые товары каталога
+    с внутренним кодом OTK-<id>, кодами сайта, ценой и весом с сайта (если указан)."""
+    if _STATE["running"]:
+        return {"ok": False, "error": "już działa"}
+    _STATE["running"] = True
+    try:
+        offers = await fetch_offers()
+        pool = await get_db_pool()
+        async with pool.acquire() as conn:
+            await _ensure_columns(conn)
+            have = {r["code"] for r in await conn.fetch(
+                "SELECT pc.code FROM product_codes pc JOIN products p ON p.id=pc.product_id")}
+            new, skipped = [], []
+            for o in offers:
+                try:
+                    price = round(float(o["price"]), 2)
+                except (TypeError, ValueError):
+                    price = None
+                if o["codes"] & have:
+                    continue
+                if not _is_accessory(o["name"]):
+                    skipped.append(o["name"])
+                    continue
+                try:
+                    w = round(float(str(o.get("weight") or "").replace(",", ".")), 3) or None
+                except ValueError:
+                    w = None
+                new.append((o, price if price and price > 0 else None, w))
+            if not dry:
+                async with conn.transaction():
+                    for o, price, w in new:
+                        pid = await conn.fetchval(
+                            "INSERT INTO products (name, category, product_type, attrs, weight_kg, active, "
+                            "price_pln, price_updated_at) VALUES ($1,'oteko.pl (import)','Akcesoria','{}',$2,TRUE,$3,"
+                            "CASE WHEN $3::numeric IS NULL THEN NULL ELSE NOW() END) RETURNING id",
+                            o["name"][:500], w, price)
+                        codes = [(_internal(o["id"]), "kod wewn.")] + \
+                                [(c, "OTEKO") for c in sorted(o["codes"]) if c != _internal(o["id"])]
+                        for code, label in codes:
+                            await conn.execute(
+                                "INSERT INTO product_codes (product_id, code, label) VALUES ($1,$2,$3) "
+                                "ON CONFLICT DO NOTHING", pid, code[:64], label)
+        res = {"ok": True, "dry": dry, "offers": len(offers), "new": len(new),
+               "with_weight": sum(1 for _, _, w in new if w), "with_price": sum(1 for _, p, _ in new if p),
+               "skipped_not_accessory": len(skipped), "skipped_sample": skipped[:10],
+               "new_sample": [o["name"] for o, _, _ in new[:15]]}
+        print(f"[oteko-import] {'проверка' if dry else 'добавлено'}: {len(new)} аксессуаров")
+        return res
+    except Exception as e:
+        print(f"[oteko-import] ошибка: {e}")
+        return {"ok": False, "error": str(e)[:300]}
+    finally:
+        _STATE["running"] = False
+
+
+@router.get("/admin/oteko-import")
+async def admin_oteko_import(request: Request, dry: int = 1):
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "manage_users"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
+    if not (WOO_OTEKO_KEY and WOO_OTEKO_SECRET):
+        return JSONResponse({"ok": False, "error": "brak kluczy WOO_OTEKO"})
+    return JSONResponse(await import_unmatched(dry=bool(dry)))
 
 
 async def scheduled():
