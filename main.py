@@ -22,7 +22,7 @@ import hashlib
 import hmac
 import traceback
 from contextlib import asynccontextmanager
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
 from zoneinfo import ZoneInfo
 from base64 import b64encode
 from decimal import Decimal
@@ -736,6 +736,44 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             print(f"[startup] pay_suffix_fix не удался: {e}")
 
+        # Время заказов — по Варшаве для всех источников (22.12.2026).
+        # Было: Allegro и Erli — UTC; dobraszklarnia — сайт в «UTC+2»; oteko (Woo, id ≥ 10000) — «UTC+3».
+        # Ручные и PrestaShop уже были по Варшаве. Старые значения — в tz_backup_20261222.
+        try:
+            done = await conn.fetchval(
+                "SELECT value FROM app_settings WHERE key='migration:tz_warsaw_v1'")
+            if not done:
+                async with conn.transaction():
+                    await conn.execute("""
+                        CREATE TABLE IF NOT EXISTS tz_backup_20261222 AS
+                        SELECT id, source, external_created FROM orders WHERE FALSE""")
+                    await conn.execute("""
+                        INSERT INTO tz_backup_20261222 (id, source, external_created)
+                        SELECT id, source, external_created FROM orders
+                        WHERE external_created IS NOT NULL
+                          AND (source IN ('allegro', 'erli', 'dobraszklarnia')
+                               OR (source = 'oteko' AND external_id ~ '^[0-9]+$' AND external_id::bigint >= 10000))""")
+                    r1 = await conn.execute("""
+                        UPDATE orders SET external_created =
+                            (external_created AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw'
+                        WHERE source IN ('allegro', 'erli') AND external_created IS NOT NULL""")
+                    r2 = await conn.execute("""
+                        UPDATE orders SET external_created =
+                            ((external_created - INTERVAL '2 hours') AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw'
+                        WHERE source = 'dobraszklarnia' AND external_created IS NOT NULL""")
+                    r3 = await conn.execute("""
+                        UPDATE orders SET external_created =
+                            ((external_created - INTERVAL '3 hours') AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw'
+                        WHERE source = 'oteko' AND external_created IS NOT NULL
+                          AND external_id ~ '^[0-9]+$' AND external_id::bigint >= 10000""")
+                    res = f"allegro+erli {r1}; dobra {r2}; oteko {r3}"
+                    await conn.execute(
+                        "INSERT INTO app_settings (key, value, updated_at) VALUES "
+                        "('migration:tz_warsaw_v1', $1, NOW()) ON CONFLICT (key) DO NOTHING", res)
+                print("[startup] время заказов → Варшава: " + res)
+        except Exception as e:
+            print(f"[startup] миграция часового пояса не удалась: {e}")
+
         # Телефоны в один формат с кодом страны (03.12.2026, v2). Старые значения — в phone_backup_20261203b (на случай отката).
         try:
             done = await conn.fetchval(
@@ -976,6 +1014,15 @@ async def _save_delivery_eta(conn, source, ext_id, order_data):
             d_from or d_to, d_to or d_from, source, ext_id)
     except Exception as e:
         print(f"[delivery_eta] {source}:{ext_id}: {e}")
+
+
+def _utc_to_warsaw(dt):
+    """Время заказа храним по Варшаве (как у ручных и PrestaShop). dt без зоны считаем UTC."""
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(TZ).replace(tzinfo=None)
 
 
 def _iso_to_local_date(v):
@@ -1396,12 +1443,19 @@ def _parse_woo_order(woo: dict, unit_price: bool = False) -> dict:
             row["gross"] = True  # цена уже брутто (с НДС)
         items.append(row)
 
+    # Время по Варшаве. date_created у Woo — во времени сайта, а на сайтах стоит
+    # «UTC+2» / «UTC+3» вместо Европы/Варшавы, поэтому берём date_created_gmt.
     ext_created = None
-    if woo.get("date_created"):
+    if woo.get("date_created_gmt"):
+        try:
+            ext_created = _utc_to_warsaw(datetime.fromisoformat(woo["date_created_gmt"].replace("Z", "")))
+        except Exception:
+            ext_created = None
+    if ext_created is None and woo.get("date_created"):
         try:
             ext_created = datetime.fromisoformat(woo["date_created"].replace("Z", "+00:00"))
         except Exception:
-            ext_created = datetime.now(TZ)
+            ext_created = datetime.now(TZ).replace(tzinfo=None)
 
     # Shipping cost
     ship_cost = 0.0

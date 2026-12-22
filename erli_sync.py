@@ -12,6 +12,7 @@ from main import (  # noqa: E402 — модуль подключается в к
     _iso_to_local_date,
     _save_order,
     _upsert_customer,
+    _utc_to_warsaw,
     aiohttp,
     datetime,
     get_db_pool,
@@ -124,7 +125,7 @@ def _erli_parse_dt(value):
     if not value:
         return None
     try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).replace(tzinfo=None)
+        return _utc_to_warsaw(datetime.fromisoformat(str(value).replace("Z", "+00:00")))  # по Варшаве
     except Exception:
         return None
 

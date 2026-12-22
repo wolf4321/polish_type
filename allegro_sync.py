@@ -16,6 +16,7 @@ from main import (  # noqa: E402 — модуль подключается в к
     _iso_to_local_date,
     _save_order,
     _upsert_customer,
+    _utc_to_warsaw,
     aiohttp,
     datetime,
     get_db_pool,
@@ -267,7 +268,7 @@ def _parse_allegro_order(form: dict, seller_name: str = "drogatrade") -> dict:
     if bought_at:
         try:
             dt = datetime.fromisoformat(bought_at.replace("Z", "+00:00"))
-            ext_created = dt.replace(tzinfo=None)
+            ext_created = _utc_to_warsaw(dt)  # время по Варшаве, как у остальных
         except Exception:
             ext_created = datetime.now(TZ).replace(tzinfo=None)
 

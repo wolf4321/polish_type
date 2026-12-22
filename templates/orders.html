@@ -932,7 +932,7 @@
             mt_required: 'Wybierz typ towaru',
             col_weight: 'Waga (kg)', detail_weight: 'Waga/szt.', nav_products: 'Katalog', nav_assistant: 'Asystent',
             pay_all: 'Wszystkie płatności', pay_label: 'Płatności', pay_cod: 'Płatność przy odbiorze', pay_payu: 'PayU / online',
-            pay_paid: 'Opłacone', pay_proforma: 'Proforma',
+            pay_paid: 'Opłacone', pay_proforma: 'Proforma nieopłacona',
             eta_label: 'Dostawa:', eta_title: 'Przewidywany czas dostawy',
             nt_title: 'Zmiany w opłaconych zamówieniach', nt_seen: 'Oznacz jako przeczytane', nt_empty: 'Brak nowych zmian',
             nt_comment: 'komentarz', nt_edit: 'edycja zamówienia', nt_popup: 'Zmiana w opłaconym zamówieniu',
@@ -1171,7 +1171,7 @@
             mt_required: 'Выбери тип товара',
             col_weight: 'Вес (кг)', detail_weight: 'Вес/шт.', nav_products: 'Каталог', nav_assistant: 'Помощник',
             pay_all: 'Все оплаты', pay_label: 'Оплаты', pay_cod: 'Оплата при получении', pay_payu: 'PayU / онлайн',
-            pay_paid: 'Оплачено', pay_proforma: 'Проформа',
+            pay_paid: 'Оплачено', pay_proforma: 'Проформа не оплачена',
             eta_label: 'Доставка:', eta_title: 'Прогноз доставки',
             nt_title: 'Изменения в оплаченных заказах', nt_seen: 'Отметить прочитанным', nt_empty: 'Новых изменений нет',
             nt_comment: 'комментарий', nt_edit: 'правка заказа', nt_popup: 'Изменение в оплаченном заказе',
@@ -2427,6 +2427,8 @@
         var sel = document.getElementById('m-payment');
         Array.prototype.slice.call(sel.querySelectorAll('option.legacy')).forEach(function(o){ o.remove(); });
         if (!v) { sel.value = 'Płatność przy odbiorze'; return; }
+        // Старое «Oczekujemy na opłacenie proformy» = выставленная, ещё не оплаченная проформа
+        if (/^oczekujemy na opłacenie proformy$/i.test(v.trim())) v = 'Proforma wystawiona';
         var has = Array.prototype.some.call(sel.options, function(o){ return o.value === v; });
         if (!has) {
             var o = document.createElement('option');
@@ -3165,7 +3167,8 @@
                     <label data-i18n="modal_payment">Płatność</label>
                     <select id="m-payment">
                         <option value="Płatność przy odbiorze">Płatność przy odbiorze</option>
-                        <option value="Oczekujemy na opłacenie proformy">Oczekujemy na opłacenie proformy</option>
+                        <option value="Proforma wystawiona">Proforma wystawiona</option>
+                        <option value="Proforma opłacona">Proforma opłacona</option>
                     </select>
                 </div>
                 <div class="form-group">
