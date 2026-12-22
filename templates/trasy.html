@@ -157,7 +157,7 @@ EKOMAT.extend({
     nav_dash:'Pulpit', nav_orders:'Zamówienia', nav_users:'Użytkownicy', nav_products:'Katalog', nav_trasy:'Trasy', logout:'Wyloguj',
     tr_auto:'Rozplanuj automatycznie', tr_add:'+ Rejs', tr_save:'Zapisz', tr_saved:'Zapisano', tr_unsaved:'Niezapisane zmiany',
     tr_free:'Do rozplanowania', tr_route:'Rejs', tr_stops:'przyst.', tr_opt:'Ułóż kolejność', tr_gmaps:'Google Maps',
-    tr_print:'Lista dla kierowcy', tr_sms:'SMS', tr_del:'Usuń rejs', tr_start:'start', tr_back:'powrót',
+    tr_print:'Lista dla kierowcy', tr_sms:'SMS', tr_del:'Usuń rejs', tr_start:'start', tr_back:'koniec',
     tr_hint:'Kliknij rejs, żeby był aktywny, potem klikaj zamówienia na liście lub na mapie — dodają się do niego. Ponowne kliknięcie zdejmuje z rejsu.',
     tr_geo:'Szukam adresów na mapie: {n} zostało…', tr_nogeo:'brak na mapie', tr_approx:'≈ kod/miasto', tr_pin:'Wskaż na mapie',
     tr_pin_msg:'Kliknij na mapie miejsce dostawy: {name}. Esc — anuluj.', tr_noweight:'waga ?', tr_none:'Pusto',
@@ -173,7 +173,7 @@ EKOMAT.extend({
     nav_dash:'Сводка', nav_orders:'Заказы', nav_users:'Пользователи', nav_products:'Каталог', nav_trasy:'Маршруты', logout:'Выйти',
     tr_auto:'Разложить автоматически', tr_add:'+ Рейс', tr_save:'Сохранить', tr_saved:'Сохранено', tr_unsaved:'Есть несохранённое',
     tr_free:'Не распределены', tr_route:'Рейс', tr_stops:'точек', tr_opt:'Выстроить порядок', tr_gmaps:'Google Maps',
-    tr_print:'Лист водителю', tr_sms:'SMS', tr_del:'Удалить рейс', tr_start:'выезд', tr_back:'возврат',
+    tr_print:'Лист водителю', tr_sms:'SMS', tr_del:'Удалить рейс', tr_start:'выезд', tr_back:'финиш',
     tr_hint:'Нажми на рейс — он станет активным, потом нажимай заказы в списке или на карте — они добавятся в него. Повторное нажатие убирает из рейса.',
     tr_geo:'Ищу адреса на карте: осталось {n}…', tr_nogeo:'нет на карте', tr_approx:'≈ по индексу', tr_pin:'Указать на карте',
     tr_pin_msg:'Нажми на карте место доставки: {name}. Esc — отмена.', tr_noweight:'вес ?', tr_none:'Пусто',
@@ -302,10 +302,6 @@ function routeStats(r){
         etas.push(start + min);
         min += o.greenhouse ? STOP_GH_MIN : STOP_MIN;
     });
-    if (r.order_ids.length){
-        if (road && road.legs[leg]){ km += road.legs[leg].km; min += road.legs[leg].min; }
-        else { var back = hav(prev, D.depot)*ROAD_F; km += back; min += back/SPEED*60; }
-    }
     return {kg:kg, unk:unk, len:len, km:Math.round(km), end:start + min, etas:etas, cod:cod, road:!!road};
 }
 function hhmm(m){ m = Math.round(m); var h = Math.floor(m/60) % 24, mm = m % 60; return (h<10?'0':'')+h+':'+(mm<10?'0':'')+mm; }
@@ -376,7 +372,7 @@ function drawMap(fit){
         if (road) pts = road.line;
         else { pts = [[D.depot.lat, D.depot.lon]];
             r.order_ids.forEach(function(id){ var p = pos(ORD[id]); if (p) pts.push([p.lat, p.lon]); });
-            pts.push([D.depot.lat, D.depot.lon]); fetchRoad(r); }
+            fetchRoad(r); }
         L.polyline(pts, {color: COLORS[ri % COLORS.length], weight: ri === ACTIVE ? 5 : 3, opacity: ri === ACTIVE ? .85 : .55,
             dashArray: road ? null : '4 8'}).addTo(layer);
     });
@@ -395,7 +391,6 @@ function fetchRoad(r){
     var key = roadKey(r); if (!key || ROAD_BUSY[key]) return; ROAD_BUSY[key] = 1;
     var c = [[D.depot.lat, D.depot.lon]];
     r.order_ids.forEach(function(id){ var p = pos(ORD[id]); if (p) c.push([p.lat, p.lon]); });
-    c.push([D.depot.lat, D.depot.lon]);
     fetch('/api/trasy/road', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({coords:c})})
         .then(function(x){ return x.json(); }).then(function(j){ if (j.ok){ ROAD[key] = j; render(); } })
         .catch(function(){});
@@ -436,9 +431,9 @@ function orderIdsWith(ids, cost){
                 var tot = function(arr){ var s = 0, prev = before; arr.forEach(function(x){ s += C(prev, x); prev = x; }); return s + C(prev, after); };
                 if (tot(cand) + 1e-6 < tot(out)){ out = cand; imp = true; } } }
         return out; }
-    var a = opt(nn(norm, 0), 0, last.length ? -1 : 0);
+    var a = opt(nn(norm, 0), 0, -1);
     var tail = a.length ? a[a.length - 1] : 0;
-    var b = opt(nn(last, tail), tail, 0);
+    var b = opt(nn(last, tail), tail, -1);
     return a.concat(b, noP);
 }
 function haversineCost(a, b){ var P = function(x){ return x === 0 || x === -1 ? D.depot : pos(ORD[x]); };
@@ -480,7 +475,7 @@ function autoPlan(){
 function gmaps(ri){
     var pts = ROUTES[ri].order_ids.map(function(id){ return pos(ORD[id]); }).filter(Boolean).map(function(p){ return p.lat.toFixed(5) + ',' + p.lon.toFixed(5); });
     if (!pts.length) return;
-    var dep = D.depot.lat + ',' + D.depot.lon, all = [dep].concat(pts, [dep]);
+    var dep = D.depot.lat + ',' + D.depot.lon, all = [dep].concat(pts);
     for (var i = 0; i < all.length - 1; i += 10){   // Google: до 9 промежуточных точек в ссылке
         var seg = all.slice(i, i + 11);
         var url = 'https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=' + seg[0] + '&destination=' + seg[seg.length - 1]
