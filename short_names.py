@@ -227,13 +227,28 @@ def tasma_suffix(name: str, source: str) -> str:
     return " - tasma"
 
 
+def order_has_greenhouse(items) -> bool:
+    return any(greenhouse_length(it.get("full_name") or it.get("name") or "") for it in items or [])
+
+
+def short_item(qty, name: str, source: str, has_greenhouse: bool) -> str:
+    """Одна позиция заказа коротко. Лента в заказе с теплицей — просто «tasma»
+    (на складе знают, какая к какой теплице); в обычном заказе — тип, ширина, длина."""
+    if re.match(r"^\d+\s*szt\b", name or "", re.I):
+        return name
+    low = (name or "").lower().strip()
+    if has_greenhouse and (low.startswith("taśma") or low.startswith("tasma")) \
+            and not re.search(r"z[lł]\b|pln|\+", low):
+        try:
+            q = int(float(qty or 1))
+        except (TypeError, ValueError):
+            q = 1
+        return f"{q}szt tasma"
+    return short_line(qty, name) + tasma_suffix(name, source)
+
+
 def order_short_lines(items, source: str):
     """Короткие строки заказа для склада/водителя: «1szt LUX 3x4 6mm - tasma zestaw4»."""
-    out = []
-    for it in items or []:
-        name = it.get("full_name") or it.get("name") or ""
-        if re.match(r"^\d+\s*szt\b", name, re.I):
-            out.append(name)
-            continue
-        out.append(short_line(it.get("qty", 1), name) + tasma_suffix(name, source))
-    return out
+    gh = order_has_greenhouse(items)
+    return [short_item(it.get("qty", 1), it.get("full_name") or it.get("name") or "", source, gh)
+            for it in items or []]
