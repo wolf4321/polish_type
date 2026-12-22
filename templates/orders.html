@@ -2660,7 +2660,9 @@
         var q = (document.getElementById('pk-search').value || '').trim();
         var code = '';
         (p.codes || []).forEach(function(c) { if (c.code === q) code = c.code; });
-        addItemRow({product_id: p.id, name: p.name, qty: 1, price: '', weight: p.weight_kg || '', code: code}, true);
+        // Цена подставляется из каталога (цена oteko.pl, обновляется раз в день) — её можно поменять
+        var pr = p.price_pln != null ? String(p.price_pln) : '';
+        addItemRow({product_id: p.id, name: p.name, qty: 1, price: pr, weight: p.weight_kg || '', code: code}, true);
     }
 
     function closeAddModal() {

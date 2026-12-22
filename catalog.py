@@ -321,6 +321,8 @@ def _row(r, codes=None):
         "weight_kg": float(r["weight_kg"]) if r["weight_kg"] is not None else None,
         "active": bool(r["active"]),
         "codes": codes or [],
+        # Цена брутто с oteko.pl (обновляется раз в день, см. oteko_prices.py)
+        "price_pln": (float(r["price_pln"]) if "price_pln" in r.keys() and r["price_pln"] is not None else None),
     }
 
 

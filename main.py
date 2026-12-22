@@ -871,6 +871,8 @@ async def lifespan(app: FastAPI):
         scheduler.add_job(daily_full_sync, CronTrigger(hour=3, minute=0), id="daily_full_sync", replace_existing=True)
         # Проверка здоровья синка: через 7 минут после каждого запуска синка
         scheduler.add_job(sync_alerts.check_and_alert, CronTrigger(minute="7,22,37,52"), id="sync_alert", replace_existing=True)
+        # Цены oteko.pl → каталог, раз в день ночью (модуль подключается в конце файла)
+        scheduler.add_job(oteko_prices.scheduled, CronTrigger(hour=4, minute=40), id="oteko_prices", replace_existing=True)
         scheduler.start()
         allegro_names = [a["name"] for a in ALLEGRO_ACCOUNTS]
         erli_names = [a["name"] for a in ERLI_ACCOUNTS]
@@ -4039,6 +4041,6 @@ app.include_router(orders_export.router)
 import manual_orders  # noqa: E402
 app.include_router(manual_orders.router)
 
-# Цены oteko.pl → каталог (для ручных заказов). Пока только проверка: /admin/oteko-prices?dry=1
+# Цены oteko.pl → каталог (для ручных заказов). Раз в день в 04:40; /admin/oteko-prices?dry=1 — проверка
 import oteko_prices  # noqa: E402
 app.include_router(oteko_prices.router)
