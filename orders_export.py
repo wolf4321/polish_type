@@ -18,6 +18,7 @@ from main import (  # noqa: E402 — модуль подключается в к
     json,
     log_action,
 )
+from short_names import short_line as _short_line  # noqa: E402
 
 router = APIRouter()
 
@@ -113,7 +114,8 @@ async def export_orders(
         "Data", "Konfiguracja", "Cena brutto szt.", "Wartość brutto",
         "Dostawa", "Razem zamówienie", "Status", "Płatność",
         "Produkt", "Telefon", "Adres", "NIP", "Dane do faktury", "Komentarz",
-        "Nr zamówienia", "Źródło", "Konto", "Klient", "Waga (kg)"
+        "Nr zamówienia", "Źródło", "Konto", "Klient", "Waga (kg)",
+        "Produkt (krótko)",
     ]
     header_font = Font(name="Arial", bold=True, color="FFFFFF", size=11)
     header_fill = PatternFill("solid", fgColor="1a1a2e")
@@ -171,6 +173,7 @@ async def export_orders(
 
         # Build concatenated product name and price formula
         product_parts = []
+        short_parts = []   # короткие названия для склада и водителей
         price_parts = []
         brutto_sum = 0.0
         for it in items:
@@ -192,6 +195,7 @@ async def export_orders(
                 product_parts.append(item_name)
             else:
                 product_parts.append(f"{item_qty}szt {item_name}")
+            short_parts.append(_short_line(item_qty, item_name) if not _re_qty.match(r'^\d+\s*szt\b', item_name, _re_qty.IGNORECASE) else item_name)
 
             # Price formula: "qty*price" or just "price" if qty==1
             brutto_int = int(brutto_per_unit) if brutto_per_unit == int(brutto_per_unit) else brutto_per_unit
@@ -229,6 +233,7 @@ async def export_orders(
             r.get("seller_account") or "",                  # Konto
             r.get("customer_name") or "",                   # Klient
             float(r["weight_kg"]) if r.get("weight_kg") is not None else "",  # Waga (kg)
+            " / ".join(short_parts),                        # Produkt (krótko)
         ]
 
         for col_idx, val in enumerate(row_data, 1):
@@ -250,7 +255,7 @@ async def export_orders(
         current_row += 1
 
     # Column widths
-    col_widths = [18, 16, 18, 14, 12, 14, 22, 20, 55, 16, 35, 16, 30, 30, 14, 14, 14, 20, 11]
+    col_widths = [18, 16, 18, 14, 12, 14, 22, 20, 55, 16, 35, 16, 30, 30, 14, 14, 14, 20, 11, 50]
     for i, w in enumerate(col_widths, 1):
         if i <= len(headers):
             ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = w
