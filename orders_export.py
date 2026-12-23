@@ -26,6 +26,117 @@ router = APIRouter()
 # === API: Экспорт заказов в CSV ===
 # ============================================================
 
+EXPORT_HEADERS = [
+    "Data", "Konfiguracja", "Cena brutto szt.", "Wartość brutto",
+    "Dostawa", "Razem zamówienie", "Status", "Płatność",
+    "Produkt (krótko)", "Telefon", "Adres", "NIP", "Dane do faktury", "Komentarz",
+    "Nr zamówienia", "Źródło", "Konto", "Klient", "Waga (kg)",
+    "Produkt",
+]
+EXPORT_WIDTHS = [18, 16, 18, 14, 12, 14, 22, 20, 55, 16, 35, 16, 30, 30, 14, 14, 14, 20, 11, 50]
+
+
+def order_row_data(r):
+    """Одна строка выгрузки заказа (общая для «Заказы» и «Маршруты»)."""
+    items = []
+    try:
+        items = json.loads(r["items_json"] or "[]")
+    except Exception:
+        pass
+    if not items:
+        items = [{"name": "", "full_name": "", "qty": 1, "price": "0", "sku": ""}]
+
+    total_val = float(r["total"] or 0)
+    ship_cost = float(r["shipping_cost"] or 0) if r.get("shipping_cost") else 0.0
+    src_lower = (r["source"] or "").lower()
+    # Allegro, manual, and WooCommerce (dobraszklarnia) prices are already brutto
+    # PrestaShop (oteko, cieplarnia) prices are netto
+    is_brutto_source = src_lower in ("allegro", "erli", "manual", "dobraszklarnia") \
+        or any(isinstance(it, dict) and it.get("gross") for it in items)  # oteko из WooCommerce
+
+    # Address
+    addr_parts = []
+    if r["customer_city"]:
+        addr_parts.append(r["customer_city"])
+    if r["customer_address"]:
+        addr_parts.append(r["customer_address"])
+    if r["customer_zip"]:
+        addr_parts.append(r["customer_zip"])
+    addr_str = ", ".join(addr_parts)
+
+    comment = r.get("customer_comment") or r.get("note") or ""
+    status_pl = _status_pl(r["status"])
+    order_date = r["external_created"] if r["external_created"] else r["created_at"]
+    order_id = r.get("external_id") or str(r.get("id", ""))
+
+    # Build concatenated product name and price formula
+    product_parts = []
+    short_parts = []   # короткие названия для склада и водителей
+    price_parts = []
+    brutto_sum = 0.0
+    _has_gh = _order_has_gh(items)
+    for it in items:
+        item_name = it.get("full_name") or it.get("name") or ""
+        item_qty = int(it.get("qty", 1))
+        item_price_raw = float(it.get("price") or 0)
+
+        if is_brutto_source or it.get("gross") is True:
+            brutto_per_unit = item_price_raw
+        else:
+            brutto_per_unit = round(item_price_raw * 1.23, 2)
+
+        brutto_total_item = round(brutto_per_unit * item_qty, 2)
+        brutto_sum += brutto_total_item
+
+        # Product: "{qty}szt {name}" — but skip qty prefix if name already starts with digits+szt
+        import re as _re_qty
+        if _re_qty.match(r'^\d+\s*szt\b', item_name, _re_qty.IGNORECASE):
+            product_parts.append(item_name)
+        else:
+            product_parts.append(f"{item_qty}szt {item_name}")
+        short_parts.append(_short_item(item_qty, item_name, src_lower, _has_gh))
+
+        # Price formula: "qty*price" or just "price" if qty==1
+        brutto_int = int(brutto_per_unit) if brutto_per_unit == int(brutto_per_unit) else brutto_per_unit
+        if item_qty == 1:
+            price_parts.append(str(brutto_int))
+        else:
+            price_parts.append(f"{item_qty}*{brutto_int}")
+
+    product_str = "+".join(product_parts)
+    price_formula = "+".join(price_parts)
+    brutto_sum = round(brutto_sum, 2)
+
+    # If single item with qty=1, keep price as number
+    cena_val = price_formula
+    if len(items) == 1 and int(items[0].get("qty", 1)) == 1:
+        cena_val = brutto_sum
+
+    row_data = [
+        order_date,                                     # Data
+        r.get("configuration") or "",                   # Konfiguracja
+        cena_val,                                       # Cena brutto szt. (formula)
+        brutto_sum,                                     # Wartość brutto (sum of all items)
+        ship_cost,                                      # Dostawa
+        total_val,                                      # Razem zamówienie
+        status_pl,                                      # Status
+        r.get("payment_method") or "",                  # Płatność
+        " / ".join(short_parts),                        # Produkt (krótko)
+        r["customer_phone"] or "",                      # Telefon
+        addr_str,                                       # Adres
+        r.get("invoice_nip") or "",                     # NIP
+        r.get("invoice_data") or "",                    # Dane do faktury
+        comment,                                        # Komentarz
+        order_id,                                       # Nr zamówienia
+        r["source"] or "",                              # Źródło
+        r.get("seller_account") or "",                  # Konto
+        r.get("customer_name") or "",                   # Klient
+        float(r["weight_kg"]) if r.get("weight_kg") is not None else "",  # Waga (kg)
+        product_str,                                    # Produkt (concatenated)
+    ]
+    return row_data
+
+
 @router.get("/api/orders/export")
 async def export_orders(
     request: Request,
@@ -140,102 +251,7 @@ async def export_orders(
     current_row = 2
 
     for r in rows:
-        items = []
-        try:
-            items = json.loads(r["items_json"] or "[]")
-        except Exception:
-            pass
-        if not items:
-            items = [{"name": "", "full_name": "", "qty": 1, "price": "0", "sku": ""}]
-
-        total_val = float(r["total"] or 0)
-        ship_cost = float(r["shipping_cost"] or 0) if r.get("shipping_cost") else 0.0
-        src_lower = (r["source"] or "").lower()
-        # Allegro, manual, and WooCommerce (dobraszklarnia) prices are already brutto
-        # PrestaShop (oteko, cieplarnia) prices are netto
-        is_brutto_source = src_lower in ("allegro", "erli", "manual", "dobraszklarnia") \
-            or any(isinstance(it, dict) and it.get("gross") for it in items)  # oteko из WooCommerce
-
-        # Address
-        addr_parts = []
-        if r["customer_city"]:
-            addr_parts.append(r["customer_city"])
-        if r["customer_address"]:
-            addr_parts.append(r["customer_address"])
-        if r["customer_zip"]:
-            addr_parts.append(r["customer_zip"])
-        addr_str = ", ".join(addr_parts)
-
-        comment = r.get("customer_comment") or r.get("note") or ""
-        status_pl = _status_pl(r["status"])
-        order_date = r["external_created"] if r["external_created"] else r["created_at"]
-        order_id = r.get("external_id") or str(r.get("id", ""))
-
-        # Build concatenated product name and price formula
-        product_parts = []
-        short_parts = []   # короткие названия для склада и водителей
-        price_parts = []
-        brutto_sum = 0.0
-        _has_gh = _order_has_gh(items)
-        for it in items:
-            item_name = it.get("full_name") or it.get("name") or ""
-            item_qty = int(it.get("qty", 1))
-            item_price_raw = float(it.get("price") or 0)
-
-            if is_brutto_source or it.get("gross") is True:
-                brutto_per_unit = item_price_raw
-            else:
-                brutto_per_unit = round(item_price_raw * 1.23, 2)
-
-            brutto_total_item = round(brutto_per_unit * item_qty, 2)
-            brutto_sum += brutto_total_item
-
-            # Product: "{qty}szt {name}" — but skip qty prefix if name already starts with digits+szt
-            import re as _re_qty
-            if _re_qty.match(r'^\d+\s*szt\b', item_name, _re_qty.IGNORECASE):
-                product_parts.append(item_name)
-            else:
-                product_parts.append(f"{item_qty}szt {item_name}")
-            short_parts.append(_short_item(item_qty, item_name, src_lower, _has_gh))
-
-            # Price formula: "qty*price" or just "price" if qty==1
-            brutto_int = int(brutto_per_unit) if brutto_per_unit == int(brutto_per_unit) else brutto_per_unit
-            if item_qty == 1:
-                price_parts.append(str(brutto_int))
-            else:
-                price_parts.append(f"{item_qty}*{brutto_int}")
-
-        product_str = "+".join(product_parts)
-        price_formula = "+".join(price_parts)
-        brutto_sum = round(brutto_sum, 2)
-
-        # If single item with qty=1, keep price as number
-        cena_val = price_formula
-        if len(items) == 1 and int(items[0].get("qty", 1)) == 1:
-            cena_val = brutto_sum
-
-        row_data = [
-            order_date,                                     # Data
-            r.get("configuration") or "",                   # Konfiguracja
-            cena_val,                                       # Cena brutto szt. (formula)
-            brutto_sum,                                     # Wartość brutto (sum of all items)
-            ship_cost,                                      # Dostawa
-            total_val,                                      # Razem zamówienie
-            status_pl,                                      # Status
-            r.get("payment_method") or "",                  # Płatność
-            " / ".join(short_parts),                        # Produkt (krótko)
-            r["customer_phone"] or "",                      # Telefon
-            addr_str,                                       # Adres
-            r.get("invoice_nip") or "",                     # NIP
-            r.get("invoice_data") or "",                    # Dane do faktury
-            comment,                                        # Komentarz
-            order_id,                                       # Nr zamówienia
-            r["source"] or "",                              # Źródło
-            r.get("seller_account") or "",                  # Konto
-            r.get("customer_name") or "",                   # Klient
-            float(r["weight_kg"]) if r.get("weight_kg") is not None else "",  # Waga (kg)
-            product_str,                                    # Produkt (concatenated)
-        ]
+        row_data = order_row_data(r)
 
         for col_idx, val in enumerate(row_data, 1):
             cell = ws.cell(row=current_row, column=col_idx, value=val)

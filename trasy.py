@@ -544,53 +544,83 @@ async def trasy_order_edit(request: Request):
 
 @router.post("/api/trasy/export")
 async def trasy_export(request: Request):
-    """Excel: лист на каждый рейс (как на экране, с правками логиста)."""
+    """Excel рейсов = та же выгрузка, что «Экспорт выбранных» в заказах (все колонки),
+    плюс в начале Рейс, № и время. Правки логиста (телефон, адрес, товар) подставляются.
+    Как и обычный экспорт, отмечает заказы выгруженными (с записью для отмены)."""
     import io
+    from datetime import datetime
     from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from fastapi.responses import StreamingResponse
+    from main import log_action
+    from orders_export import EXPORT_HEADERS, EXPORT_WIDTHS, order_row_data
     user = await get_current_user(request)
     if not user or not has_perm(user, "trasy"):
         return JSONResponse({"error": "Access denied"}, status_code=403)
     body = await request.json()
     day = str(body.get("day") or "")[:10]
     routes = body.get("routes") or []
-    wb = Workbook()
-    wb.remove(wb.active)
-    head = ["#", "Godz.", "Telefon", "Adres", "Towar", "kg", "Pobranie (zł)", "Nr zamówienia",
-            "Źródło", "Kwota (zł)", "Uwagi"]
-    widths = [5, 8, 16, 42, 60, 8, 13, 22, 16, 11, 40]
-    bold = Font(bold=True)
-    fill = PatternFill("solid", fgColor="EEEEEE")
-    used = set()
+    stops = []
     for r in routes[:20]:
-        name = re.sub(r"[\\/*?:\[\]]", "", str(r.get("name") or "Rejs"))[:28] or "Rejs"
-        base, n = name, 2
-        while name in used:
-            name = f"{base[:25]} {n}"
-            n += 1
-        used.add(name)
-        ws = wb.create_sheet(name)
-        ws.append([f"{r.get('name') or ''} — {day}", f"start {r.get('start_time') or ''}",
-                   f"{r.get('km') or ''} km", f"{r.get('kg') or ''} kg", f"koniec ~{r.get('end') or ''}"])
-        ws["A1"].font = Font(bold=True, size=13)
-        ws.append([])
-        ws.append(head)
-        for c in ws[3]:
-            c.font, c.fill = bold, fill
-        for i, st in enumerate(r.get("stops") or [], 1):
-            ws.append([i, st.get("eta", ""), st.get("phone", ""), st.get("address", ""),
-                       "\n".join(st.get("lines") or []), st.get("kg", ""),
-                       st.get("cod") or "", st.get("ext", ""), st.get("source", ""),
-                       st.get("total", ""), st.get("comment", "")])
-        for row in ws.iter_rows(min_row=4):
-            for c in row:
-                c.alignment = Alignment(wrap_text=True, vertical="top")
-        for i, w in enumerate(widths):
-            ws.column_dimensions[chr(65 + i)].width = w
-        ws.freeze_panes = "A4"
-    if not wb.sheetnames:
-        wb.create_sheet("Trasy")
+        etas = r.get("etas") or []
+        for k, oid in enumerate(r.get("order_ids") or []):
+            if str(oid).isdigit():
+                stops.append((str(r.get("name") or ""), k + 1, etas[k] if k < len(etas) else "", int(oid)))
+    ids = [s_[3] for s_ in stops]
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        rows = {r["id"]: r for r in await conn.fetch("SELECT * FROM orders WHERE id = ANY($1::int[])", ids)}
+        meta = {m["order_id"]: _edits(m["edits"]) for m in await conn.fetch(
+            "SELECT order_id, edits FROM trasy_order_meta WHERE order_id = ANY($1::int[])", ids)}
+        if ids and body.get("mark", True):
+            mark = [i for i in ids if i in rows]
+            await conn.execute("UPDATE orders SET exported=TRUE, exported_at=$1 WHERE id = ANY($2)", datetime.now(), mark)
+            await conn.execute("INSERT INTO export_log (user_email, order_ids, orders_count) VALUES ($1, $2, $3)",
+                               user.get("email", ""), mark, len(mark))
+            await log_action(conn, user, "export", mark, old_value="0", new_value="1",
+                             label="%d шт. (trasy %s)" % (len(mark), day))
+
+    head = ["Rejs", "#", "Godz."] + EXPORT_HEADERS
+    i_short, i_phone, i_addr = (3 + EXPORT_HEADERS.index(h) for h in ("Produkt (krótko)", "Telefon", "Adres"))
+    wb = Workbook()
+    ws = wb.active
+    ws.title = ("Trasy " + day)[:31]
+    thin = Border(*(Side(style="thin", color="E5E7EB"),) * 4)
+    for c, h in enumerate(head, 1):
+        cell = ws.cell(row=1, column=c, value=h)
+        cell.font = Font(name="Arial", bold=True, color="FFFFFF", size=11)
+        cell.fill = PatternFill("solid", fgColor="1a1a2e")
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = thin
+    rn = 2
+    for rname, num, eta, oid in stops:
+        r = rows.get(oid)
+        if not r:
+            continue
+        vals = [rname, num, eta] + order_row_data(r)
+        ed = meta.get(oid, {})
+        if isinstance(ed.get("lines"), list):
+            vals[i_short] = " / ".join(x.get("t", "") for x in ed["lines"] if not x.get("h") and x.get("t", "").strip())
+        if ed.get("phone"):
+            vals[i_phone] = ed["phone"]
+        if ed.get("address"):
+            vals[i_addr] = ed["address"]
+        for c, v in enumerate(vals, 1):
+            cell = ws.cell(row=rn, column=c, value=v)
+            cell.font = Font(name="Arial", size=10)
+            cell.border = thin
+        dc = ws.cell(row=rn, column=4)
+        if dc.value and hasattr(dc.value, "strftime"):
+            dc.number_format = "DD.MM.YYYY HH:MM"
+        for mc in (7, 8, 9):
+            c_ = ws.cell(row=rn, column=mc)
+            if isinstance(c_.value, (int, float)):
+                c_.number_format = "#,##0.00"
+        rn += 1
+    for c, w in enumerate([12, 5, 8] + EXPORT_WIDTHS, 1):
+        ws.column_dimensions[ws.cell(row=1, column=c).column_letter].width = w
+    ws.freeze_panes = "D2"
+    ws.auto_filter.ref = f"A1:{ws.cell(row=1, column=len(head)).column_letter}{max(rn - 1, 1)}"
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)

@@ -183,7 +183,7 @@ EKOMAT.extend({
     tr_type_add:'+ Typ', tr_last:'na koniec', tr_road:'po drogach', tr_air:'w linii prostej',
     tr_edit:'Edytuj: typ, telefon, adres, towar', tr_edit_title:'Zamówienie w trasie', tr_type:'Typ', tr_phone:'Telefon', tr_addr:'Adres',
     tr_addr_hint:'Puste — adres z zamówienia. Zmiana adresu przesunie punkt na mapie.', tr_goods:'Towar', tr_hide:'ukryj', tr_line_add:'+ linia',
-    tr_reset:'Przywróć z zamówienia', tr_edited:'Zmienione w trasie (zamówienie bez zmian)', tr_excel_all:'Excel — wszystkie rejsy'
+    tr_export_q:'Eksport {n} zamówień do Excel. Rejsy zostaną zapisane, a zamówienia oznaczone jako wyeksportowane (jak przy «Eksport zaznaczonych»). Kontynuować?', tr_reset:'Przywróć z zamówienia', tr_edited:'Zmienione w trasie (zamówienie bez zmian)', tr_excel_all:'Excel — wszystkie rejsy'
   },
   ru:{
     nav_dash:'Сводка', nav_orders:'Заказы', nav_users:'Пользователи', nav_products:'Каталог', nav_trasy:'Маршруты', logout:'Выйти',
@@ -202,7 +202,7 @@ EKOMAT.extend({
     tr_type_add:'+ Тип', tr_last:'в конец', tr_road:'по дорогам', tr_air:'по прямой',
     tr_edit:'Править: тип, телефон, адрес, товар', tr_edit_title:'Заказ в маршруте', tr_type:'Тип', tr_phone:'Телефон', tr_addr:'Адрес',
     tr_addr_hint:'Пусто — адрес из заказа. Новый адрес передвинет точку на карте.', tr_goods:'Товар', tr_hide:'скрыть', tr_line_add:'+ строка',
-    tr_reset:'Вернуть как в заказе', tr_edited:'Изменено в маршруте (сам заказ не тронут)', tr_excel_all:'Excel — все рейсы'
+    tr_export_q:'Выгрузить {n} заказов в Excel. Рейсы сохранятся, а заказы отметятся выгруженными (как «Экспорт выбранных»). Продолжить?', tr_reset:'Вернуть как в заказе', tr_edited:'Изменено в маршруте (сам заказ не тронут)', tr_excel_all:'Excel — все рейсы'
   }
 });
 var T = function(k, v){ var s = EKOMAT.t(k); if (v) for (var x in v) s = s.split('{'+x+'}').join(v[x]); return s; };
@@ -334,6 +334,7 @@ function orderRow(o, idx, ri){
     if (!pos(o)) tags += o.geo && o.geo.fail ? '<span class="tg bad">' + T('tr_nogeo') + '</span>' : '';
     else if (o.geo.precision === 'zip' || o.geo.precision === 'city') tags += '<span class="tg ap">' + T('tr_approx') + '</span>';
     if (o.edited) tags += '<span class="tg" title="' + esc(T('tr_edited')) + '">✎</span>';
+    if (o.exported) tags += '<span class="tg" style="background:#dcfce7;color:#166534">✓ Excel</span>';
     var mv = ri == null ? '' : '<div class="mv"><button title="↑" onclick="event.stopPropagation();moveStop(' + ri + ',' + idx + ',-1)">↑</button>'
         + '<button title="↓" onclick="event.stopPropagation();moveStop(' + ri + ',' + idx + ',1)">↓</button>'
         + '<button title="✕" onclick="event.stopPropagation();toggle(' + o.id + ')">✕</button></div>';
@@ -392,18 +393,20 @@ function saveEdit(){
     });
 }
 
-/* Excel: лист на каждый рейс */
+/* Excel: как «Экспорт выбранных» в заказах + рейс, №, время. Сначала сохраняет рейсы, потом отмечает заказы выгруженными. */
 function routeExport(list){
     var day = document.getElementById('day').value;
-    var routes = list.map(function(r){ var s = routeStats(r);
-        return {name:r.name, start_time:r.start_time, km:s.km, kg:fmtKg(s.kg) + (s.unk ? '+?' : ''), end:hhmm(s.end),
-            stops: r.order_ids.map(function(id, i){ var o = ORD[id];
-                return {eta:hhmm(s.etas[i]), phone:o.phone, address:addrText(o), lines:o.lines, kg:o.weight_unknown ? (o.weight ? fmtKg(o.weight) + '+?' : '?') : o.weight,
-                    cod: o.cod ? +o.total.toFixed(2) : '', ext:o.ext, source:o.source, total:+o.total.toFixed(2), comment:o.comment}; })}; });
-    fetch('/api/trasy/export', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({day:day, routes:routes})})
+    var n = list.reduce(function(s, r){ return s + r.order_ids.length; }, 0);
+    if (!n) return;
+    if (!confirm(T('tr_export_q', {n: n}))) return;
+    var routes = list.map(function(r){ var s = routeStats(r); return {name:r.name, order_ids:r.order_ids, etas:s.etas.map(hhmm)}; });
+    fetch('/api/trasy/routes', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({day:day, routes:ROUTES})})
+        .then(function(){ dirty(false);
+            return fetch('/api/trasy/export', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({day:day, routes:routes})}); })
         .then(function(r){ return r.blob(); }).then(function(b){
             var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'trasy_' + day + '.xlsx';
-            document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1000); });
+            document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+            list.forEach(function(r){ r.order_ids.forEach(function(id){ ORD[id].exported = true; }); }); render(); });
 }
 
 function render(fit){
