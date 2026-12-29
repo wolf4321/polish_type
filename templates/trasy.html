@@ -110,6 +110,7 @@
     <div class="tr-bar">
         <input type="date" id="day" onchange="load()">
         <select id="rlist" onchange="if(this.value){document.getElementById('day').value=this.value;load();}" style="padding:7px 9px;border:1px solid var(--line);border-radius:9px;font:inherit;font-size:13px;background:var(--input-bg);color:var(--ink);max-width:260px"></select>
+        <input type="text" placeholder="№" title="№" style="width:70px;padding:7px 9px;border:1px solid var(--line);border-radius:9px;font:inherit;font-size:13px;background:var(--input-bg);color:var(--ink)" onkeydown="if(event.key==='Enter')findNo(this.value)">
         <button class="primary" onclick="autoPlan()" data-i18n="tr_auto">Rozplanuj automatycznie</button>
         <button onclick="addRoute()" data-i18n="tr_add">+ Rejs</button>
         <button onclick="save()" id="btn-save" data-i18n="tr_save">Zapisz</button>
@@ -184,7 +185,7 @@ EKOMAT.extend({
     tr_type_add:'+ Typ', tr_last:'na koniec', tr_road:'po drogach', tr_air:'w linii prostej',
     tr_edit:'Edytuj: typ, telefon, adres, towar', tr_edit_title:'Zamówienie w trasie', tr_type:'Typ', tr_phone:'Telefon', tr_addr:'Adres',
     tr_addr_hint:'Puste — adres z zamówienia. Zmiana adresu przesunie punkt na mapie.', tr_goods:'Towar', tr_hide:'ukryj', tr_line_add:'+ linia',
-    tr_drive:'jazdy', tr_in_other:'w rejsie na {d}', tr_to_real:'→ do realizacji', tr_to_pool:'← z powrotem do puli', tr_real:'Na realizacji', tr_real_empty:'Pusto — weź zamówienia z puli (→ do realizacji).', tr_pool:'Pula (nowe zamówienia)', tr_pool_map:'pokaż pulę na mapie', tr_all_real:'Wszystkie → do realizacji', tr_done:'Zakończ rejs', tr_reopen:'Otwórz ponownie', tr_done_note:'Rejs zakończony — zamówienia zeszły z realizacji, rejs zostaje w historii.', tr_done_q:'Zakończyć rejs? Zamówienia zejdą z realizacji, rejs zostanie w historii (lista rejsów u góry).', tr_rlist:'Rejsy (historia)…', tr_rl_routes:'rejs.', tr_export_q:'Eksport {n} zamówień do Excel. Rejsy zostaną zapisane, a zamówienia oznaczone jako wyeksportowane (jak przy «Eksport zaznaczonych»). Kontynuować?', tr_reset:'Przywróć z zamówienia', tr_edited:'Zmienione w trasie (zamówienie bez zmian)', tr_excel_all:'Excel — wszystkie rejsy'
+    tr_stop:'przyst.', tr_not_found:'nie znaleziono', tr_drive:'jazdy', tr_in_other:'w rejsie na {d}', tr_to_real:'→ do realizacji', tr_to_pool:'← z powrotem do puli', tr_real:'Na realizacji', tr_real_empty:'Pusto — weź zamówienia z puli (→ do realizacji).', tr_pool:'Pula (nowe zamówienia)', tr_pool_map:'pokaż pulę na mapie', tr_all_real:'Wszystkie → do realizacji', tr_done:'Zakończ rejs', tr_reopen:'Otwórz ponownie', tr_done_note:'Rejs zakończony — zamówienia zeszły z realizacji, rejs zostaje w historii.', tr_done_q:'Zakończyć rejs? Zamówienia zejdą z realizacji, rejs zostanie w historii (lista rejsów u góry).', tr_rlist:'Rejsy (historia)…', tr_rl_routes:'rejs.', tr_export_q:'Eksport {n} zamówień do Excel. Rejsy zostaną zapisane, a zamówienia oznaczone jako wyeksportowane (jak przy «Eksport zaznaczonych»). Kontynuować?', tr_reset:'Przywróć z zamówienia', tr_edited:'Zmienione w trasie (zamówienie bez zmian)', tr_excel_all:'Excel — wszystkie rejsy'
   },
   ru:{
     nav_dash:'Сводка', nav_orders:'Заказы', nav_users:'Пользователи', nav_products:'Каталог', nav_trasy:'Маршруты', logout:'Выйти',
@@ -203,7 +204,7 @@ EKOMAT.extend({
     tr_type_add:'+ Тип', tr_last:'в конец', tr_road:'по дорогам', tr_air:'по прямой',
     tr_edit:'Править: тип, телефон, адрес, товар', tr_edit_title:'Заказ в маршруте', tr_type:'Тип', tr_phone:'Телефон', tr_addr:'Адрес',
     tr_addr_hint:'Пусто — адрес из заказа. Новый адрес передвинет точку на карте.', tr_goods:'Товар', tr_hide:'скрыть', tr_line_add:'+ строка',
-    tr_drive:'в пути', tr_in_other:'в рейсе на {d}', tr_to_real:'→ на реализацию', tr_to_pool:'← вернуть в пул', tr_real:'На реализации', tr_real_empty:'Пусто — возьми заказы из пула (→ на реализацию).', tr_pool:'Пул (новые заказы)', tr_pool_map:'показать пул на карте', tr_all_real:'Все → на реализацию', tr_done:'Завершить рейс', tr_reopen:'Открыть снова', tr_done_note:'Рейс завершён — заказы сняты с реализации, рейс остаётся в истории.', tr_done_q:'Завершить рейс? Заказы снимутся с реализации, рейс останется в истории (список рейсов вверху).', tr_rlist:'Рейсы (история)…', tr_rl_routes:'рейс.', tr_export_q:'Выгрузить {n} заказов в Excel. Рейсы сохранятся, а заказы отметятся выгруженными (как «Экспорт выбранных»). Продолжить?', tr_reset:'Вернуть как в заказе', tr_edited:'Изменено в маршруте (сам заказ не тронут)', tr_excel_all:'Excel — все рейсы'
+    tr_stop:'точка', tr_not_found:'не найден', tr_drive:'в пути', tr_in_other:'в рейсе на {d}', tr_to_real:'→ на реализацию', tr_to_pool:'← вернуть в пул', tr_real:'На реализации', tr_real_empty:'Пусто — возьми заказы из пула (→ на реализацию).', tr_pool:'Пул (новые заказы)', tr_pool_map:'показать пул на карте', tr_all_real:'Все → на реализацию', tr_done:'Завершить рейс', tr_reopen:'Открыть снова', tr_done_note:'Рейс завершён — заказы сняты с реализации, рейс остаётся в истории.', tr_done_q:'Завершить рейс? Заказы снимутся с реализации, рейс останется в истории (список рейсов вверху).', tr_rlist:'Рейсы (история)…', tr_rl_routes:'рейс.', tr_export_q:'Выгрузить {n} заказов в Excel. Рейсы сохранятся, а заказы отметятся выгруженными (как «Экспорт выбранных»). Продолжить?', tr_reset:'Вернуть как в заказе', tr_edited:'Изменено в маршруте (сам заказ не тронут)', tr_excel_all:'Excel — все рейсы'
   }
 });
 var T = function(k, v){ var s = EKOMAT.t(k); if (v) for (var x in v) s = s.split('{'+x+'}').join(v[x]); return s; };
@@ -348,7 +349,7 @@ function orderRow(o, idx, ri, leg){
         ? ' · <a href="#" onclick="event.stopPropagation();startPin(' + o.id + ');return false;">' + T('tr_pin') + '</a>' : '';
     return '<div class="tr-o" onclick="focusOrder(' + o.id + ')" onmouseenter="hl(' + o.id + ')" onmouseleave="closeTips()">'
         + '<div class="n" title="' + esc(T('tr_edit')) + '" style="cursor:pointer;background:' + color + ';box-shadow:0 0 0 2px ' + ring + '" onclick="event.stopPropagation();openEdit(' + o.id + ')">' + (ri == null ? '✎' : idx + 1) + '</div>'
-        + '<div class="b"><div class="t1"><span class="cl" style="font-family:\'IBM Plex Mono\',monospace">' + esc(o.phone || '—') + '</span>' + tags + '</div>'
+        + '<div class="b" id="row-' + o.id + '"><div class="t1">' + (o.real_no ? '<span class="tg" style="background:var(--ink);color:var(--bg);font-weight:700">№' + o.real_no + '</span>' : '') + '<span class="cl" style="font-family:\'IBM Plex Mono\',monospace">' + esc(o.phone || '—') + '</span>' + tags + '</div>'
         + '<div class="ad" style="color:var(--ink)">' + esc(addrText(o)) + pin + '</div>'
         + '<div class="ad">#' + esc(o.ext) + ' · ' + esc(o.source) + ' · ' + Math.round(o.total) + ' zł</div>'
         + '<div class="ln">' + o.lines.map(esc).join('<br>') + '</div>'
@@ -446,7 +447,7 @@ function render(fit){
     });
     var srt = function(x, y){ return (y.priority - x.priority) || (pos(x) ? 0 : -1) - (pos(y) ? 0 : -1) || x.created.localeCompare(y.created); };
     var free = Object.values(ORD).filter(function(o){ return a[o.id] == null && !o.other_day; });
-    var real = free.filter(function(o){ return o.stage === 'real'; }).sort(srt);
+    var real = free.filter(function(o){ return o.stage === 'real'; }).sort(function(x, y){ return (x.real_no || 1e9) - (y.real_no || 1e9) || srt(x, y); });
     var pool = free.filter(function(o){ return o.stage !== 'real' && o.stage !== 'done' && !o.exported; }).sort(srt);
     var kgs = function(l){ return fmtKg(l.reduce(function(s, o){ return s + o.weight; }, 0)); };
     h += '<div class="tr-sec" style="border-color:#16a34a"><div class="tr-head" style="cursor:default"><span class="dot" style="background:#16a34a"></span><b style="font-size:13.5px">'
@@ -484,8 +485,9 @@ function drawMap(fit){
         var isPool = ri == null && o.stage !== 'real';
         if (ri == null && (o.other_day || o.stage === 'done' || (isPool && (!POOL_MAP || o.exported)))) return;
         var n = ri == null ? '' : ROUTES[ri].order_ids.indexOf(o.id) + 1;
-        var m = L.marker([p.lat, p.lon], {icon: L.divIcon({className:'lbl-n', html:'<div style="background:' + ty.color + ';border:3px solid ' + ring + (isPool ? ';opacity:.45;width:16px;height:16px' : (ri == null ? ';opacity:.9' : '')) + '">' + n + '</div>', iconSize:isPool ? [22,22] : [26,26], iconAnchor:isPool ? [11,11] : [13,13]})});
-        m.bindTooltip((n ? n + '. ' : '') + '<b>' + esc(o.phone || '—') + '</b> · ' + fmtKg(o.weight) + (o.weight_unknown ? '+?' : '') + ' kg<br>' + esc(o.zip + ' ' + o.city), {direction:'top', offset:[0,-12]});
+        var lbl = o.real_no || n;
+        var m = L.marker([p.lat, p.lon], {icon: L.divIcon({className:'lbl-n', html:'<div style="background:' + ty.color + ';border:3px solid ' + ring + (isPool ? ';opacity:.45;width:16px;height:16px' : (ri == null ? ';opacity:.9' : '')) + (String(lbl).length > 2 ? ';font-size:9.5px' : '') + '">' + (isPool ? '' : lbl) + '</div>', iconSize:isPool ? [22,22] : [26,26], iconAnchor:isPool ? [11,11] : [13,13]})});
+        m.bindTooltip((o.real_no ? '<b>№' + o.real_no + '</b> · ' : '') + (n ? T('tr_stop') + ' ' + n + ' · ' : '') + '<b>' + esc(o.phone || '—') + '</b> · ' + fmtKg(o.weight) + (o.weight_unknown ? '+?' : '') + ' kg<br>' + esc(o.zip + ' ' + o.city), {direction:'top', offset:[0,-12]});
         m.on('click', function(){ toggle(o.id); });
         m.addTo(layer); MARK[o.id] = m; bounds.push([p.lat, p.lon]);
     });
@@ -505,13 +507,24 @@ function hl(id){ closeTips(); var m = MARK[id]; if (m) m.openTooltip(); }
 function setActive(ri){ ACTIVE = ri; render(); }
 function setStage(ids, stage){
     fetch('/api/trasy/stage', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ids:ids, stage:stage})})
-        .then(function(){ ids.forEach(function(id){ if (ORD[id]) ORD[id].stage = stage; }); render(); });
+        .then(function(r){ return r.json(); }).then(function(j){ ids.forEach(function(id){ if (ORD[id]){ ORD[id].stage = stage; ORD[id].real_no = (j.numbers || {})[id] || null; } }); render(); });
 }
 function setRouteDone(ri, done){
     if (done && !confirm(T('tr_done_q'))) return;
     ROUTES[ri].status = done ? 'done' : 'open';
     ROUTES[ri].order_ids.forEach(function(id){ ORD[id].stage = done ? 'done' : 'real'; });
     save(); render();
+}
+function refreshNumbers(){
+    fetch('/api/trasy/orders?day=' + encodeURIComponent(document.getElementById('day').value)).then(function(r){ return r.json(); }).then(function(j){
+        j.orders.forEach(function(x){ if (ORD[x.id]){ ORD[x.id].real_no = x.real_no; ORD[x.id].stage = x.stage; } }); render(); });
+}
+function findNo(v){
+    v = parseInt(String(v).replace(/\D/g, ''), 10); if (!v) return;
+    var o = Object.values(ORD).filter(function(x){ return x.real_no === v; })[0];
+    if (!o){ document.getElementById('info').textContent = '№' + v + ' — ' + T('tr_not_found'); return; }
+    focusOrder(o.id); var el = document.getElementById('row-' + o.id);
+    if (el){ el.scrollIntoView({block:'center'}); el.parentElement.style.background = 'var(--accent-soft,rgba(124,58,237,.15))'; setTimeout(function(){ el.parentElement.style.background = ''; }, 2500); }
 }
 function loadRouteList(){
     fetch('/api/trasy/route-list').then(function(r){ return r.json(); }).then(function(j){
@@ -652,7 +665,7 @@ function copyAllSms(){ var r = ROUTES[SMS_RI], s = routeStats(r);
 function save(){
     fetch('/api/trasy/routes', {method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({day: document.getElementById('day').value, routes: ROUTES})})
-        .then(function(r){ return r.json(); }).then(function(j){ if (j.ok){ dirty(false); loadRouteList(); document.getElementById('info').textContent = T('tr_saved') + ' · ' + summary(); } else alert(j.error || 'error'); });
+        .then(function(r){ return r.json(); }).then(function(j){ if (j.ok){ dirty(false); loadRouteList(); refreshNumbers(); document.getElementById('info').textContent = T('tr_saved') + ' · ' + summary(); } else alert(j.error || 'error'); });
 }
 window.addEventListener('beforeunload', function(e){ if (DIRTY){ e.preventDefault(); e.returnValue = ''; } });
 

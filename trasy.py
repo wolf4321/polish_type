@@ -71,6 +71,7 @@ async def init_tables(conn):
     await conn.execute("ALTER TABLE trasy_order_meta ADD COLUMN IF NOT EXISTS edits JSONB DEFAULT '{}'::jsonb")
     # stage: '' — пул (новые), 'real' — на реализации (логист взял в работу)
     await conn.execute("ALTER TABLE trasy_order_meta ADD COLUMN IF NOT EXISTS stage VARCHAR(20) DEFAULT ''")
+    await conn.execute("ALTER TABLE trasy_order_meta ADD COLUMN IF NOT EXISTS real_no INTEGER")
     await conn.execute("ALTER TABLE trasy_routes ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT 'open'")
     await conn.execute("ALTER TABLE trasy_routes ADD COLUMN IF NOT EXISTS done_at TIMESTAMP")
     # Право «trasy»: один раз выдаём тем, кто сейчас выгружает заказы (логист)
@@ -133,6 +134,26 @@ def _addr_for(row, ed):
     return _addr_key(zip_, city, street), zip_, city, street, ""
 
 
+async def _number_real(conn, ids):
+    """Номер на реализации: каждому взятому в работу заказу — свой постоянный номер
+    (следующий после самого большого среди тех, что сейчас на реализации), по дате заказа.
+    Когда на реализации пусто, счёт снова начинается с 1."""
+    if not ids:
+        return
+    todo = await conn.fetch(
+        "SELECT o.id FROM orders o LEFT JOIN trasy_order_meta m ON m.order_id=o.id "
+        "WHERE o.id = ANY($1::int[]) AND (m.real_no IS NULL OR COALESCE(m.stage,'')<>'real') "
+        "ORDER BY COALESCE(o.external_created, o.created_at), o.id", ids)
+    if not todo:
+        return
+    top = await conn.fetchval("SELECT COALESCE(MAX(real_no),0) FROM trasy_order_meta WHERE stage='real' "
+                              "AND NOT (order_id = ANY($1::int[]))", [r["id"] for r in todo])
+    for k, r in enumerate(todo, 1):
+        await conn.execute(
+            "INSERT INTO trasy_order_meta (order_id, real_no) VALUES ($1,$2) "
+            "ON CONFLICT (order_id) DO UPDATE SET real_no=$2", r["id"], top + k)
+
+
 def _max_sheet_mm(lines):
     best = 0
     for ln in lines:
@@ -188,7 +209,7 @@ async def trasy_orders(request: Request, day: str = None):
                    AND COALESCE(external_created, created_at) > NOW() - INTERVAL '{PENDING_DAYS} days')
             ORDER BY COALESCE(external_created, created_at)""", in_routes)
         meta_rows = await conn.fetch(
-            "SELECT order_id, type_key, edits, stage FROM trasy_order_meta WHERE order_id = ANY($1::int[])",
+            "SELECT order_id, type_key, edits, stage, real_no FROM trasy_order_meta WHERE order_id = ANY($1::int[])",
             [r["id"] for r in rows])
         meta = {m["order_id"]: m for m in meta_rows}
         keys = {}
@@ -232,6 +253,7 @@ async def trasy_orders(request: Request, day: str = None):
         for o in out:
             o["type"] = (meta[o["id"]]["type_key"] if o["id"] in meta else "") or ""
             o["stage"] = (meta[o["id"]]["stage"] if o["id"] in meta else "") or ""
+            o["real_no"] = meta[o["id"]]["real_no"] if o["id"] in meta else None
             o["other_day"] = other.get(o["id"], "")
         types = await _get_types(conn)
         if keys:
@@ -386,6 +408,8 @@ async def trasy_save(request: Request):
                     "VALUES ($1,$2,$3,$4,$5,$6::varchar, CASE WHEN $6::varchar='done' THEN NOW() END)",
                     d, str(r.get("name") or "")[:100], ids, st, email, status)
                 if ids:
+                    if status == "open":
+                        await _number_real(conn, ids)
                     # в открытом рейсе — «на реализации»; рейс завершён — заказ уходит из работы
                     await conn.execute(
                         "INSERT INTO trasy_order_meta (order_id, stage, updated_by, updated_at) "
@@ -595,8 +619,9 @@ async def trasy_export(request: Request):
     pool = await get_db_pool()  # noqa
     async with pool.acquire() as conn:
         rows = {r["id"]: r for r in await conn.fetch("SELECT * FROM orders WHERE id = ANY($1::int[])", ids)}
-        meta = {m["order_id"]: _edits(m["edits"]) for m in await conn.fetch(
-            "SELECT order_id, edits FROM trasy_order_meta WHERE order_id = ANY($1::int[])", ids)}
+        mrows = await conn.fetch("SELECT order_id, edits, real_no FROM trasy_order_meta WHERE order_id = ANY($1::int[])", ids)
+        meta = {m["order_id"]: _edits(m["edits"]) for m in mrows}
+        rno = {m["order_id"]: m["real_no"] for m in mrows}
         if ids and body.get("mark", True):
             mark = [i for i in ids if i in rows]
             await conn.execute("UPDATE orders SET exported=TRUE, exported_at=$1 WHERE id = ANY($2)", datetime.now(), mark)
@@ -605,8 +630,8 @@ async def trasy_export(request: Request):
             await log_action(conn, user, "export", mark, old_value="0", new_value="1",
                              label="%d шт. (trasy %s)" % (len(mark), day))
 
-    head = ["Rejs", "#", "Godz.", "km (odcinek)", "Czas jazdy (odcinek)"] + EXPORT_HEADERS
-    P = 5
+    head = ["Rejs", "#", "Nr realizacji", "Godz.", "km (odcinek)", "Czas jazdy (odcinek)"] + EXPORT_HEADERS
+    P = 6
     i_short, i_phone, i_addr = (P + EXPORT_HEADERS.index(h) for h in ("Produkt (krótko)", "Telefon", "Adres"))
     wb = Workbook()
     ws = wb.active
@@ -623,7 +648,7 @@ async def trasy_export(request: Request):
         r = rows.get(oid)
         if not r:
             continue
-        vals = [rname, num, eta, lkm, lt] + order_row_data(r)
+        vals = [rname, num, rno.get(oid) or "", eta, lkm, lt] + order_row_data(r)
         ed = meta.get(oid, {})
         if isinstance(ed.get("lines"), list):
             vals[i_short] = " / ".join(x.get("t", "") for x in ed["lines"] if not x.get("h") and x.get("t", "").strip())
@@ -643,9 +668,9 @@ async def trasy_export(request: Request):
             if isinstance(c_.value, (int, float)):
                 c_.number_format = "#,##0.00"
         rn += 1
-    for c, w in enumerate([12, 5, 8, 10, 12] + EXPORT_WIDTHS, 1):
+    for c, w in enumerate([12, 5, 10, 8, 10, 12] + EXPORT_WIDTHS, 1):
         ws.column_dimensions[ws.cell(row=1, column=c).column_letter].width = w
-    ws.freeze_panes = "F2"
+    ws.freeze_panes = "G2"
     ws.auto_filter.ref = f"A1:{ws.cell(row=1, column=len(head)).column_letter}{max(rn - 1, 1)}"
     buf = io.BytesIO()
     wb.save(buf)
@@ -666,11 +691,18 @@ async def trasy_stage(request: Request):
     email = user.get("email", "") if isinstance(user, dict) else ""
     pool = await get_db_pool()
     async with pool.acquire() as conn:
-        await conn.execute(
-            "INSERT INTO trasy_order_meta (order_id, stage, updated_by, updated_at) "
-            "SELECT unnest($1::int[]), $2, $3, NOW() ON CONFLICT (order_id) DO UPDATE "
-            "SET stage=EXCLUDED.stage, updated_by=EXCLUDED.updated_by, updated_at=NOW()", ids, stage, email)
-    return JSONResponse({"ok": True})
+        async with conn.transaction():
+            if stage == "real":
+                await _number_real(conn, ids)
+            await conn.execute(
+                "INSERT INTO trasy_order_meta (order_id, stage, updated_by, updated_at) "
+                "SELECT unnest($1::int[]), $2, $3, NOW() ON CONFLICT (order_id) DO UPDATE "
+                "SET stage=EXCLUDED.stage, updated_by=EXCLUDED.updated_by, updated_at=NOW()", ids, stage, email)
+            if stage != "real":
+                await conn.execute("UPDATE trasy_order_meta SET real_no=NULL WHERE order_id = ANY($1::int[])", ids)
+            nums = {r["order_id"]: r["real_no"] for r in await conn.fetch(
+                "SELECT order_id, real_no FROM trasy_order_meta WHERE order_id = ANY($1::int[])", ids)}
+    return JSONResponse({"ok": True, "numbers": nums})
 
 
 @router.get("/api/trasy/route-list")
