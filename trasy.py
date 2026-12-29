@@ -69,6 +69,10 @@ async def init_tables(conn):
             updated_at TIMESTAMP DEFAULT NOW()
         )""")
     await conn.execute("ALTER TABLE trasy_order_meta ADD COLUMN IF NOT EXISTS edits JSONB DEFAULT '{}'::jsonb")
+    # stage: '' — пул (новые), 'real' — на реализации (логист взял в работу)
+    await conn.execute("ALTER TABLE trasy_order_meta ADD COLUMN IF NOT EXISTS stage VARCHAR(20) DEFAULT ''")
+    await conn.execute("ALTER TABLE trasy_routes ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT 'open'")
+    await conn.execute("ALTER TABLE trasy_routes ADD COLUMN IF NOT EXISTS done_at TIMESTAMP")
     # Право «trasy»: один раз выдаём тем, кто сейчас выгружает заказы (логист)
     done = await conn.fetchval("SELECT value FROM app_settings WHERE key='migration:trasy_perm_v1'")
     if not done:
@@ -162,9 +166,16 @@ async def trasy_orders(request: Request, day: str = None):
         d = date.today()
     pool = await get_db_pool()
     async with pool.acquire() as conn:
-        routes = await conn.fetch("SELECT id, name, order_ids, start_time FROM trasy_routes "
+        routes = await conn.fetch("SELECT id, name, order_ids, start_time, status FROM trasy_routes "
                                   "WHERE day=$1 ORDER BY id", d)
         in_routes = sorted({i for r in routes for i in (r["order_ids"] or [])})
+        # заказы в незавершённых рейсах других дней — показываем их день, в пул не кладём
+        other = {}
+        for r in await conn.fetch("SELECT day, order_ids FROM trasy_routes WHERE day<>$1 AND COALESCE(status,'open')<>'done'", d):
+            for i in (r["order_ids"] or []):
+                other.setdefault(i, r["day"].isoformat())
+        real_ids = [r["order_id"] for r in await conn.fetch("SELECT order_id FROM trasy_order_meta WHERE stage='real'")]
+        in_routes = sorted(set(in_routes) | set(real_ids))
         rows = await conn.fetch(f"""
             SELECT id, source, seller_account, external_id, status, customer_name, customer_phone,
                    customer_zip, customer_city, customer_address, total, items_json, payment_method,
@@ -177,7 +188,7 @@ async def trasy_orders(request: Request, day: str = None):
                    AND COALESCE(external_created, created_at) > NOW() - INTERVAL '{PENDING_DAYS} days')
             ORDER BY COALESCE(external_created, created_at)""", in_routes)
         meta_rows = await conn.fetch(
-            "SELECT order_id, type_key, edits FROM trasy_order_meta WHERE order_id = ANY($1::int[])",
+            "SELECT order_id, type_key, edits, stage FROM trasy_order_meta WHERE order_id = ANY($1::int[])",
             [r["id"] for r in rows])
         meta = {m["order_id"]: m for m in meta_rows}
         keys = {}
@@ -220,6 +231,8 @@ async def trasy_orders(request: Request, day: str = None):
             })
         for o in out:
             o["type"] = (meta[o["id"]]["type_key"] if o["id"] in meta else "") or ""
+            o["stage"] = (meta[o["id"]]["stage"] if o["id"] in meta else "") or ""
+            o["other_day"] = other.get(o["id"], "")
         types = await _get_types(conn)
         if keys:
             geo = await conn.fetch("SELECT key, lat, lon, precision FROM geocode_cache WHERE key = ANY($1)",
@@ -232,7 +245,7 @@ async def trasy_orders(request: Request, day: str = None):
     return JSONResponse({
         "day": d.isoformat(), "depot": DEPOT, "capacity": CAPACITY_KG, "orders": out, "types": types,
         "routes": [{"id": r["id"], "name": r["name"], "order_ids": list(r["order_ids"] or []),
-                    "start_time": r["start_time"] or "07:00"} for r in routes],
+                    "start_time": r["start_time"] or "07:00", "status": r["status"] or "open"} for r in routes],
     })
 
 
@@ -367,9 +380,18 @@ async def trasy_save(request: Request):
                 st = r.get("start_time") or "07:00"
                 if not re.fullmatch(r"\d{2}:\d{2}", st):
                     st = "07:00"
+                status = "done" if r.get("status") == "done" else "open"
                 await conn.execute(
-                    "INSERT INTO trasy_routes (day, name, order_ids, start_time, created_by) VALUES ($1,$2,$3,$4,$5)",
-                    d, str(r.get("name") or "")[:100], ids, st, email)
+                    "INSERT INTO trasy_routes (day, name, order_ids, start_time, created_by, status, done_at) "
+                    "VALUES ($1,$2,$3,$4,$5,$6::varchar, CASE WHEN $6::varchar='done' THEN NOW() END)",
+                    d, str(r.get("name") or "")[:100], ids, st, email, status)
+                if ids:
+                    # в открытом рейсе — «на реализации»; рейс завершён — заказ уходит из работы
+                    await conn.execute(
+                        "INSERT INTO trasy_order_meta (order_id, stage, updated_by, updated_at) "
+                        "SELECT unnest($1::int[]), $2, $3, NOW() ON CONFLICT (order_id) DO UPDATE "
+                        "SET stage=EXCLUDED.stage, updated_by=EXCLUDED.updated_by, updated_at=NOW()",
+                        ids, "real" if status == "open" else "done", email)
     return JSONResponse({"ok": True})
 
 
@@ -563,11 +585,14 @@ async def trasy_export(request: Request):
     stops = []
     for r in routes[:20]:
         etas = r.get("etas") or []
+        legs = r.get("legs") or []
         for k, oid in enumerate(r.get("order_ids") or []):
             if str(oid).isdigit():
-                stops.append((str(r.get("name") or ""), k + 1, etas[k] if k < len(etas) else "", int(oid)))
+                lg = legs[k] if k < len(legs) and isinstance(legs[k], dict) else {}
+                stops.append((str(r.get("name") or ""), k + 1, etas[k] if k < len(etas) else "", int(oid),
+                              lg.get("km", ""), lg.get("t", "")))
     ids = [s_[3] for s_ in stops]
-    pool = await get_db_pool()
+    pool = await get_db_pool()  # noqa
     async with pool.acquire() as conn:
         rows = {r["id"]: r for r in await conn.fetch("SELECT * FROM orders WHERE id = ANY($1::int[])", ids)}
         meta = {m["order_id"]: _edits(m["edits"]) for m in await conn.fetch(
@@ -580,8 +605,9 @@ async def trasy_export(request: Request):
             await log_action(conn, user, "export", mark, old_value="0", new_value="1",
                              label="%d шт. (trasy %s)" % (len(mark), day))
 
-    head = ["Rejs", "#", "Godz."] + EXPORT_HEADERS
-    i_short, i_phone, i_addr = (3 + EXPORT_HEADERS.index(h) for h in ("Produkt (krótko)", "Telefon", "Adres"))
+    head = ["Rejs", "#", "Godz.", "km (odcinek)", "Czas jazdy (odcinek)"] + EXPORT_HEADERS
+    P = 5
+    i_short, i_phone, i_addr = (P + EXPORT_HEADERS.index(h) for h in ("Produkt (krótko)", "Telefon", "Adres"))
     wb = Workbook()
     ws = wb.active
     ws.title = ("Trasy " + day)[:31]
@@ -593,11 +619,11 @@ async def trasy_export(request: Request):
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         cell.border = thin
     rn = 2
-    for rname, num, eta, oid in stops:
+    for rname, num, eta, oid, lkm, lt in stops:
         r = rows.get(oid)
         if not r:
             continue
-        vals = [rname, num, eta] + order_row_data(r)
+        vals = [rname, num, eta, lkm, lt] + order_row_data(r)
         ed = meta.get(oid, {})
         if isinstance(ed.get("lines"), list):
             vals[i_short] = " / ".join(x.get("t", "") for x in ed["lines"] if not x.get("h") and x.get("t", "").strip())
@@ -609,20 +635,54 @@ async def trasy_export(request: Request):
             cell = ws.cell(row=rn, column=c, value=v)
             cell.font = Font(name="Arial", size=10)
             cell.border = thin
-        dc = ws.cell(row=rn, column=4)
+        dc = ws.cell(row=rn, column=P + 1)
         if dc.value and hasattr(dc.value, "strftime"):
             dc.number_format = "DD.MM.YYYY HH:MM"
-        for mc in (7, 8, 9):
+        for mc in (P + 4, P + 5, P + 6):
             c_ = ws.cell(row=rn, column=mc)
             if isinstance(c_.value, (int, float)):
                 c_.number_format = "#,##0.00"
         rn += 1
-    for c, w in enumerate([12, 5, 8] + EXPORT_WIDTHS, 1):
+    for c, w in enumerate([12, 5, 8, 10, 12] + EXPORT_WIDTHS, 1):
         ws.column_dimensions[ws.cell(row=1, column=c).column_letter].width = w
-    ws.freeze_panes = "D2"
+    ws.freeze_panes = "F2"
     ws.auto_filter.ref = f"A1:{ws.cell(row=1, column=len(head)).column_letter}{max(rn - 1, 1)}"
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
     return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                              headers={"Content-Disposition": f'attachment; filename="trasy_{day}.xlsx"'})
+
+
+@router.post("/api/trasy/stage")
+async def trasy_stage(request: Request):
+    """Пул ↔ «на реализации». Заказ в системе не меняется."""
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "trasy"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
+    body = await request.json()
+    ids = [int(x) for x in (body.get("ids") or []) if str(x).isdigit()][:500]
+    stage = "real" if body.get("stage") == "real" else ""
+    email = user.get("email", "") if isinstance(user, dict) else ""
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO trasy_order_meta (order_id, stage, updated_by, updated_at) "
+            "SELECT unnest($1::int[]), $2, $3, NOW() ON CONFLICT (order_id) DO UPDATE "
+            "SET stage=EXCLUDED.stage, updated_by=EXCLUDED.updated_by, updated_at=NOW()", ids, stage, email)
+    return JSONResponse({"ok": True})
+
+
+@router.get("/api/trasy/route-list")
+async def trasy_route_list(request: Request):
+    """Пул рейсов: все дни с рейсами (последние 90 дней и вперёд), чтобы найти нужный."""
+    user = await get_current_user(request)
+    if not user or not has_perm(user, "trasy"):
+        return JSONResponse({"error": "Access denied"}, status_code=403)
+    pool = await get_db_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT day, name, COALESCE(array_length(order_ids,1),0) AS n, COALESCE(status,'open') AS status "
+            "FROM trasy_routes WHERE day > CURRENT_DATE - 90 ORDER BY day DESC, id")
+    return JSONResponse({"routes": [{"day": r["day"].isoformat(), "name": r["name"], "n": r["n"],
+                                     "status": r["status"]} for r in rows]})
